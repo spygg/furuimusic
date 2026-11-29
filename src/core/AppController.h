@@ -80,6 +80,10 @@ public:
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
+    // 按行取一条歌单为 QVariantMap（title/uid/cover/count/source/sourceName/type/owner）。
+    // QML 对 QAbstractListModel 不能下标取值（`model[0]` 是 undefined），自检探针
+    // 需要「拿第一行直接打开」时走这个接口。
+    Q_INVOKABLE QVariantMap get(int row) const;
     void setPlaylists(const QVector<Playlist> &list);
     const QVector<Playlist> &playlists() const { return m_list; }
     void clear();

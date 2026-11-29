@@ -348,6 +348,22 @@ QHash<int, QByteArray> PlaylistListModel::roleNames() const
     };
 }
 
+QVariantMap PlaylistListModel::get(int row) const
+{
+    QVariantMap out;
+    if (row < 0 || row >= m_list.size()) return out;
+    const Playlist &p = m_list.at(row);
+    out.insert("uid", p.uid);
+    out.insert("title", p.title);
+    out.insert("cover", coverUrlOrEmpty(p.cover));
+    out.insert("count", p.count);
+    out.insert("source", p.source);
+    out.insert("sourceName", SourceConfig::instance()->nameOf(p.source));
+    out.insert("type", p.type);
+    out.insert("owner", p.owner);
+    return out;
+}
+
 void PlaylistListModel::setPlaylists(const QVector<Playlist> &list)
 {
     beginResetModel();

@@ -57,7 +57,11 @@ Item {
     // 页头操作胶囊/ Tab 的紧凑高度：独立于搜索框的 headerRowH。
     // 用户反馈这些文字按钮「丑、占地方、高度偏大」，从 40/48 收紧到 30/34，
     // 字号 13→12、左右内边距 32→20。搜索框高度不受影响（继续用 headerRowH）。
-    readonly property int chipH: root.shortViewport ? 30 : 34
+    readonly property int chipH: root.shortViewport ? 30 : 32
+    // 文字按钮统一高度（曲目数旁「播放全部」、详情页「← 返回」、行内「查看/加入队列」…）。
+    // 这些以前各写 theme.touchMin（48），一行字配上 48 的胶囊显得又高又空；
+    // 统一压到 chipH，并把左右内边距从固定宽度改成「文字宽 + 24」，短文案不再留白。
+    readonly property int actionH: root.chipH
 
     // 现场诊断：曲库页的真实几何。顶部留白偏大 / 卡片被底部裁切这类问题，
     // 靠这几条就能判断是页内边距、页头行高，还是网格可用高度算错。
@@ -248,6 +252,25 @@ Item {
             openPlaylistMenu(item.playlistUid, item.playlistTitle, item, 20, 20, function() {}, true)
         else
             openPlaylistMenu("probe:uid", "测试歌单", searchBox, 20, 20, function() {}, true)
+    }
+    // 无人值守截图用：切到「发现榜单」并直接打开第一个榜单的曲目详情，
+    // 用来核对详情页头部（← 返回榜单 / 标题 / N 首 / 播放全部）的排版与高度。
+    // 榜单是异步拉的，第一次调用通常只触发加载，调用方延时再来一次。
+    function probeOpenDiscovery()
+    {
+        if (root.tabIndex !== 4) {
+            root.tabIndex = 4
+            root.reloadSongs()      // 顺手触发一次榜单拉取
+            return false
+        }
+        const list = app.discovery
+        if (!list || list.count === 0)
+            return false
+        const first = list.get(0)
+        if (!first || !first.title)
+            return false
+        root.openDiscovery(first.title, first.uid)
+        return true
     }
     Timer {
         id: historyHideTimer
@@ -1190,8 +1213,8 @@ Item {
                                 }
 
                                 Rectangle {
-                                    Layout.preferredWidth: 76
-                                    Layout.preferredHeight: theme.touchMin
+                                    Layout.preferredWidth: addQueueText.implicitWidth + 24
+                                    Layout.preferredHeight: root.actionH
                                     radius: height / 2
                                     color: addQueueMa.pressed ? Qt.rgba(accent.r, accent.g, accent.b, 0.30)
                                          : (addQueueMa.containsMouse ? Qt.rgba(accent.r, accent.g, accent.b, 0.22)
@@ -1200,10 +1223,11 @@ Item {
                                     scale: addQueueMa.pressed ? 0.96 : 1.0
                                     Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                                     Text {
+                                        id: addQueueText
                                         anchors.centerIn: parent
                                         text: "加入队列"
                                         color: accent
-                                        font.pixelSize: theme.fontSm
+                                        font.pixelSize: 12
                                     }
                                     MouseArea {
                                         id: addQueueMa
@@ -1218,8 +1242,8 @@ Item {
                                 // 收藏歌单点心形取消收藏，取消后直接从「我的歌单」移除；
                                 // 本地自建歌单没有收藏概念，不给这个按钮
                                 Item {
-                                    Layout.preferredWidth: theme.touchMin
-                                    Layout.preferredHeight: theme.touchMin
+                                    Layout.preferredWidth: root.actionH
+                                    Layout.preferredHeight: root.actionH
                                     Layout.alignment: Qt.AlignVCenter
                                     visible: model.source !== "local"
                                     property bool collected: app.playlistsEpoch >= 0
@@ -1323,17 +1347,19 @@ Item {
                             Layout.fillWidth: true
                             spacing: 10
                             Rectangle {
-                                Layout.preferredWidth: 86
-                                Layout.preferredHeight: theme.touchMin
+                                id: backPlaylistBtn
+                                Layout.preferredWidth: backPlaylistText.implicitWidth + 26
+                                Layout.preferredHeight: root.actionH
                                 radius: height / 2
-                                color: backPlaylistMa.containsMouse ? root.cChipHover : "transparent"
-                                border.color: cLine
+                                color: backPlaylistMa.pressed ? root.cChipHover
+                                     : (backPlaylistMa.containsMouse ? root.cChipHover : root.cChip)
                                 Behavior on color { ColorAnimation { duration: theme.durationFast } }
                                 Text {
+                                    id: backPlaylistText
                                     anchors.centerIn: parent
                                     text: "← 返回歌单"
                                     color: cSub
-                                    font.pixelSize: theme.fontSm
+                                    font.pixelSize: 12
                                 }
                                 MouseArea {
                                     id: backPlaylistMa
@@ -1346,6 +1372,7 @@ Item {
                             }
                             Text {
                                 Layout.fillWidth: true
+                                Layout.maximumWidth: implicitWidth
                                 text: root.openPlaylistTitle
                                 color: cText
                                 font.pixelSize: 14
@@ -1358,8 +1385,9 @@ Item {
                                       : (detailList.count > 0 ? detailList.count + " 首"
                                                               : "暂无曲目")
                                 color: cSub
-                                font.pixelSize: theme.fontSm
+                                font.pixelSize: 12
                             }
+                            Item { Layout.fillWidth: true }
                         }
 
                         // 歌单详情歌曲列表：直接用 app.results（歌单内搜索框已移除，
@@ -1539,18 +1567,19 @@ Item {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         anchors.margins: 4
-                        width: 80
-                        height: theme.touchMin
+                        width: clearQueueText.implicitWidth + 24
+                        height: root.actionH
                         radius: height / 2
                         visible: queueList.count > 0
                         color: clearQueueMa.pressed ? Qt.rgba(cPrimary.r, cPrimary.g, cPrimary.b, 0.30)
                              : (clearQueueMa.containsMouse ? Qt.rgba(cPrimary.r, cPrimary.g, cPrimary.b, 0.22) : cSoft)
                         Behavior on color { ColorAnimation { duration: theme.durationFast } }
                         Text {
+                            id: clearQueueText
                             anchors.centerIn: parent
                             text: "清空队列"
                             color: cPrimary
-                            font.pixelSize: theme.fontSm
+                            font.pixelSize: 12
                         }
                         MouseArea {
                             id: clearQueueMa
@@ -1606,7 +1635,7 @@ Item {
                             }
                             Flickable {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 34
+                                Layout.preferredHeight: root.actionH
                                 contentWidth: qishuiCatRow.implicitWidth
                                 clip: true
                                 Row {
@@ -1616,19 +1645,22 @@ Item {
                                         model: app.qishuiCategories()
                                         delegate: Rectangle {
                                             width: catText.implicitWidth + 20
-                                            height: 30
-                                            radius: 15
-                                            color: cSoft
-                                            border.color: cLine
+                                            height: root.actionH
+                                            radius: height / 2
+                                            // 与榜单/搜索的标签同一套语言：浅主色底、无描边
+                                            color: catMa.containsMouse ? root.cChipHover : cSoft
+                                            Behavior on color { ColorAnimation { duration: 140 } }
                                             Text {
                                                 id: catText
                                                 anchors.centerIn: parent
                                                 text: modelData
                                                 color: cPrimary
-                                                font.pixelSize: theme.fontSm
+                                                font.pixelSize: 12
                                             }
                                             MouseArea {
+                                                id: catMa
                                                 anchors.fill: parent
+                                                hoverEnabled: true
                                                 cursorShape: Qt.PointingHandCursor
                                                 onClicked: app.loadQishuiRecommend(
                                                     qishuiModeCombo.model[qishuiModeCombo.currentIndex].key,
@@ -1650,20 +1682,22 @@ Item {
                                 }
                                 Item { Layout.fillWidth: true }
                                 Rectangle {
-                                    implicitWidth: toggleText.implicitWidth + 20
-                                    implicitHeight: 28
-                                    radius: 14
-                                    color: root.cChip
-                                    border.color: cLine
+                                    implicitWidth: toggleText.implicitWidth + 22
+                                    implicitHeight: root.actionH
+                                    radius: height / 2
+                                    color: toggleMa.containsMouse ? root.cChipHover : cSoft
+                                    Behavior on color { ColorAnimation { duration: 140 } }
                                     Text {
                                         id: toggleText
                                         anchors.centerIn: parent
                                         text: root.qishuiShowSongs ? "看歌单" : "看歌曲"
                                         color: cPrimary
-                                        font.pixelSize: theme.fontSm
+                                        font.pixelSize: 12
                                     }
                                     MouseArea {
+                                        id: toggleMa
                                         anchors.fill: parent
+                                        hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: root.qishuiShowSongs = !root.qishuiShowSongs
                                     }
@@ -1858,8 +1892,9 @@ Item {
                                 }
 
                                 Rectangle {
-                                    Layout.preferredWidth: 76
-                                    Layout.preferredHeight: theme.touchMin
+                                    id: discoveryOpenBtn
+                                    Layout.preferredWidth: discoveryOpenText.implicitWidth + 24
+                                    Layout.preferredHeight: root.actionH
                                     radius: height / 2
                                     // 整行已有 MouseArea，这里只借它的 hover/press 做反馈，
                                     // 不再叠一层 MouseArea 抢掉行的点击
@@ -1868,10 +1903,11 @@ Item {
                                                    : (discoveryRowHover.containsMouse ? 0.22 : 0.12))
                                     Behavior on color { ColorAnimation { duration: theme.durationFast } }
                                     Text {
+                                        id: discoveryOpenText
                                         anchors.centerIn: parent
                                         text: "查看"
                                         color: accent
-                                        font.pixelSize: theme.fontSm
+                                        font.pixelSize: 12
                                     }
                                 }
                             }
@@ -1914,17 +1950,19 @@ Item {
                             Layout.fillWidth: true
                             spacing: 10
                             Rectangle {
-                                Layout.preferredWidth: 86
-                                Layout.preferredHeight: theme.touchMin
+                                id: backDiscoveryBtn
+                                Layout.preferredWidth: backDiscoveryText.implicitWidth + 26
+                                Layout.preferredHeight: root.actionH
                                 radius: height / 2
-                                color: backDiscoveryMa.containsMouse ? root.cChipHover : "transparent"
-                                border.color: cLine
+                                color: backDiscoveryMa.pressed ? root.cChipHover
+                                     : (backDiscoveryMa.containsMouse ? root.cChipHover : root.cChip)
                                 Behavior on color { ColorAnimation { duration: theme.durationFast } }
                                 Text {
+                                    id: backDiscoveryText
                                     anchors.centerIn: parent
                                     text: "← 返回榜单"
                                     color: cSub
-                                    font.pixelSize: theme.fontSm
+                                    font.pixelSize: 12
                                 }
                                 MouseArea {
                                     id: backDiscoveryMa
@@ -1936,7 +1974,11 @@ Item {
                                 }
                             }
                             Text {
+                                // 宽屏不再把标题拉满一整行、把曲目数甩到最右边：
+                                // 允许 fillWidth 收缩（窄屏 elide），但上限是自己的
+                                // 内容宽度，所以「N 首」紧跟标题，空余留给右侧按钮。
                                 Layout.fillWidth: true
+                                Layout.maximumWidth: implicitWidth
                                 text: root.discoveryTitle
                                 color: cText
                                 font.pixelSize: 14
@@ -1949,21 +1991,38 @@ Item {
                                       : (discoveryDetail.count > 0 ? discoveryDetail.count + " 首"
                                                                    : "暂无曲目")
                                 color: cSub
-                                font.pixelSize: theme.fontSm
+                                font.pixelSize: 12
                             }
+                            Item { Layout.fillWidth: true }
                             Rectangle {
-                                Layout.preferredWidth: 72
-                                Layout.preferredHeight: theme.touchMin
+                                id: discoveryPlayAllBtn
+                                implicitWidth: discoveryPlayAllRow.implicitWidth + 26
+                                Layout.preferredHeight: root.actionH
                                 radius: height / 2
-                                color: discoveryPlayAllMa.pressed ? Qt.rgba(cPrimary.r, cPrimary.g, cPrimary.b, 0.30)
-                                     : (discoveryPlayAllMa.containsMouse ? Qt.rgba(cPrimary.r, cPrimary.g, cPrimary.b, 0.22) : cSoft)
+                                // 主按钮语言：主色实填 + 白字 + play 图标，与搜索页/刷新歌单一致
+                                color: discoveryPlayAllMa.pressed ? Qt.darker(cPrimary, 1.12)
+                                     : (discoveryPlayAllMa.containsMouse ? Qt.darker(cPrimary, 1.08) : cPrimary)
                                 visible: discoveryDetail.count > 0
+                                scale: discoveryPlayAllMa.pressed ? 0.96 : 1.0
                                 Behavior on color { ColorAnimation { duration: theme.durationFast } }
-                                Text {
+                                Behavior on scale { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                                Row {
+                                    id: discoveryPlayAllRow
                                     anchors.centerIn: parent
-                                    text: "播放全部"
-                                    color: cPrimary
-                                    font.pixelSize: theme.fontSm
+                                    spacing: 5
+                                    GlyphIcon {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: "play"
+                                        size: 12
+                                        color: "#FFFFFF"
+                                    }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "播放全部"
+                                        color: "#FFFFFF"
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                    }
                                 }
                                 MouseArea {
                                     id: discoveryPlayAllMa
@@ -2034,7 +2093,7 @@ Item {
 
                         Flickable {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: theme.touchMin
+                            Layout.preferredHeight: root.actionH
                             contentWidth: mvAreaRow.implicitWidth
                             contentHeight: height
                             clip: true
@@ -2048,8 +2107,8 @@ Item {
                                     model: root.mvAreas
                                     delegate: Rectangle {
                                         readonly property bool active: root.mvArea === modelData
-                                        width: mvAreaText.implicitWidth + 24
-                                        height: theme.touchMin
+                                        width: mvAreaText.implicitWidth + 20
+                                        height: root.actionH
                                         radius: height / 2
                                         color: active ? cPrimary
                                               : (mvAreaMa.containsMouse ? root.cChipHover : root.cChip)
@@ -2059,7 +2118,7 @@ Item {
                                             anchors.centerIn: parent
                                             text: modelData
                                             color: parent.active ? "#FFFFFF" : cSub
-                                            font.pixelSize: 13
+                                            font.pixelSize: 12
                                             font.bold: parent.active
                                         }
                                         MouseArea {
@@ -2277,8 +2336,8 @@ Item {
                                     delegate: Rectangle {
                                         property bool active: index === 0 ? !searchView.songMode
                                                                           : searchView.songMode
-                                        width: typeText.implicitWidth + 28
-                                        height: theme.touchMin
+                                        width: typeText.implicitWidth + 22
+                                        height: root.actionH
                                         radius: height / 2
                                         color: active ? cPrimary
                                               : typeMa.containsMouse ? root.cChipHover : root.cChip
@@ -2288,7 +2347,7 @@ Item {
                                             anchors.centerIn: parent
                                             text: modelData
                                             color: active ? "#FFFFFF" : cSub
-                                            font.pixelSize: 13
+                                            font.pixelSize: 12
                                             font.bold: active
                                         }
                                         MouseArea {
@@ -2311,26 +2370,26 @@ Item {
                             // 播放全部
                             Rectangle {
                                 visible: searchView.songMode && searchSongList.count > 0
-                                implicitWidth: playAllRow.implicitWidth + 32
-                                implicitHeight: theme.touchMin
+                                implicitWidth: playAllRow.implicitWidth + 26
+                                implicitHeight: root.actionH
                                 radius: height / 2
                                 color: playAllMa.pressed ? Qt.darker(cPrimary, 1.1)
                                        : playAllMa.containsMouse ? Qt.darker(cPrimary, 1.12) : cPrimary
                                 Row {
                                     id: playAllRow
                                     anchors.centerIn: parent
-                                    spacing: 6
+                                    spacing: 5
                                     GlyphIcon {
                                         anchors.verticalCenter: parent.verticalCenter
                                         name: "play"
-                                        size: 14
+                                        size: 12
                                         color: "#FFFFFF"
                                     }
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: "播放全部"
                                         color: "#FFFFFF"
-                                        font.pixelSize: 13
+                                        font.pixelSize: 12
                                         font.bold: true
                                     }
                                 }

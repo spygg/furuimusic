@@ -488,6 +488,31 @@ int main(int argc, char *argv[])
                             if (seekSearch(child)) break;
                     }
                 }
+                // FURUI_CAPTURE_DISCOVERY=1：切到「发现榜单」并打开第一个榜单的
+                // 曲目详情，无人值守核对详情页头部（← 返回榜单 / 标题 / N 首 /
+                // 播放全部）的排版与按钮高度。榜单是网络异步拉的，探针连打三次：
+                // 第一次切 Tab 触发请求，后两次等数据回来再打开详情。
+                if (qEnvironmentVariableIntValue("FURUI_CAPTURE_DISCOVERY") > 0) {
+                    auto tryOpenDiscovery = [&engine]() {
+                        auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+                        if (!w || !w->contentItem()) return;
+                        std::function<bool(QQuickItem *)> seekLib = [&seekLib](QQuickItem *it) -> bool {
+                            if (it->property("searchKeyword").isValid()
+                                && it->property("tabTitles").isValid()) {
+                                QMetaObject::invokeMethod(it, "probeOpenDiscovery");
+                                return true;
+                            }
+                            for (QQuickItem *c : it->childItems())
+                                if (seekLib(c)) return true;
+                            return false;
+                        };
+                        for (QQuickItem *child : w->contentItem()->childItems())
+                            if (seekLib(child)) break;
+                    };
+                    tryOpenDiscovery();
+                    QTimer::singleShot(1200, &engine, tryOpenDiscovery);
+                    QTimer::singleShot(2600, &engine, tryOpenDiscovery);
+                }
                 // FURUI_CAPTURE_HISTORY=1：截「历史搜索」下拉。
                 // 窗口激活会抢走焦点，直接调 QML 探针展开面板，不依赖 TextField 焦点
                 if (qEnvironmentVariableIntValue("FURUI_CAPTURE_HISTORY") > 0
