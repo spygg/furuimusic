@@ -35,11 +35,18 @@ Rectangle {
         theme.statusBarOverride = on ? 1 : -1
         // 进 MV 会暂停音乐，屏幕常亮不能只跟着音乐播放态；单独告知原生侧。
         app.mvScreenOn = on
-        // 进入 MV 自动锁横屏 + 沉浸式隐藏系统栏（横屏素材在竖屏窗口里会被压成
-        // 小画面 + 上下大黑边，用户期望进 MV 就是横屏全屏）；退出恢复自动方向。
+        // Android：进入 MV 自动锁横屏 + 沉浸式隐藏系统栏（横屏素材在竖屏窗口里
+        // 会被压成小画面 + 上下大黑边，用户期望进 MV 就是横屏全屏）；退出恢复自动方向。
         // setFullscreen 同步 isFullscreen 状态位，full 按钮此时显示「退出横屏」。
-        // 桌面无方向概念，setFullscreen 走 showFullScreen/showNormal。
-        if (root.isFullscreen !== on) root.setFullscreen(on)
+        // 桌面：本页已经是铺满窗口的覆盖层（z=1000 盖住标题栏/导航/播放条），
+        // 不要再抢窗口级全屏 —— 点一下 MV 图标整个窗口跳到全屏并不是用户的预期；
+        // 桌面全屏只由 full 按钮或双击画面主动触发。
+        if (Qt.platform.os === "android") {
+            if (root.isFullscreen !== on) root.setFullscreen(on)
+        } else if (!on && root.isFullscreen) {
+            // 桌面退出 MV（含外壳重建销毁）必须还原窗口，别把全屏状态留给主界面
+            root.setFullscreen(false)
+        }
     }
     onEnabledChanged: syncScreenState(enabled)
     // 外壳重建/页面销毁时可能来不及走 enabled→false，留下全局 override；
@@ -117,25 +124,30 @@ Rectangle {
         root.wake()
     }
 
-    // 进入全屏前的窗口状态：退出时恢复，避免原本最大化/全屏的桌面窗口被压回 Normal
+    // 进入全屏前的窗口状态：退出时恢复，避免原本最大化/全屏的桌面窗口被压回 Normal。
+    // 必须拿 Window.Maximized / Window.FullScreen 常量比较，不能写魔法数字：
+    // QML Window 的 visibility 就是 QWindow::Visibility ——
+    //   Hidden=0 / AutomaticVisibility=1 / Windowed=2 / Minimized=3 / Maximized=4 / FullScreen=5。
+    // 早先按「Maximized=2 / FullScreen=3」判断，Windowed 恰好等于 2，于是从普通
+    // 窗口进全屏、退出时反而 showMaximized()，窗口被撑成最大化。
     property int _prevVisibility: -1
 
     function setFullscreen(on) {
         // Android：锁定横屏 + 沉浸式隐藏系统栏（native 实现），退出时恢复自动方向；
         // 窗口本身始终占满屏幕，不需要再 showFullScreen。
-        // 桌面：保持窗口级 showFullScreen/showNormal，退出时恢复进入前的状态。
+        // 桌面：保持窗口级 showFullScreen，退出时恢复进入前的状态。
         if (Qt.platform.os === "android")
             app.setMvFullscreen(on)
         else {
             const w = root.Window.window
             if (w) {
                 if (on) {
-                    _prevVisibility = w.visibility
+                    // 只在真正进入前记录一次，重复调用不会把全屏本身当成"原状态"
+                    if (!root.isFullscreen) _prevVisibility = w.visibility
                     w.showFullScreen()
                 } else {
-                    // Window.Maximized=2 / Window.FullScreen=3；无记录时退回 Normal
-                    if (_prevVisibility === 2) w.showMaximized()
-                    else if (_prevVisibility === 3) w.showFullScreen()
+                    if (_prevVisibility === Window.Maximized) w.showMaximized()
+                    else if (_prevVisibility === Window.FullScreen) w.showFullScreen()
                     else w.showNormal()
                     _prevVisibility = -1
                 }
