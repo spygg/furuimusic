@@ -1,7 +1,11 @@
 {
-  "version": "1.4.58",
-  "desc": "新增\n- Android 更新支持新老签名兼容：新签名用户下载 *-signed.apk，旧 debug 签名用户继续下载原文件名 APK；原清单键保持不变，旧客户端仍可正常更新。\n- CI 从同一未签名包生成两套签名 APK，并校验证书、包名、APK 对齐和 SHA256SUMS。\n\n修复\n- 更新器按当前安装证书选择更新包；未知签名、证书读取失败或签名不一致时阻止下载和安装。\n- 补齐 Qt 5/6 Android 证书读取与 JNI 异常处理，避免安装器误报成功。\n\n说明\n- 本版同时包含 v1.4.57 的 QuickJS/SQLite 线程化、更新包 SHA-256、账号同步与扫码代次、主题及看门狗修复。",
+  "version": "1.4.59",
+  "desc": "修复\n- 搜索框聚焦导致整页布局抖动（平板 / 手机 / 模拟器三端）：聚焦期间冻结布局基准，迷你播放条不再因搜索隐藏，模拟器上被输入法污染的安全区不再误更新\n- 全面屏手机键盘被手势收起后，再点搜索框键盘不再弹出的问题\n- 桌面端点 MV 图标窗口直接跳全屏；退出全屏后窗口反而变最大化（恢复逻辑的窗口状态常量映射错误）\n- 挖孔全面屏横屏时左侧内容被裁掉：外壳不再向左推出窗口，内容贴边且完整（真机 + 挖孔模拟双验证，挖孔机整块退让 40dp 的方案已否掉）\n- Qt5 桌面白屏：QML 里声明了 Qt6 专有的窗口 padding 属性\n- 退出程序时报诊断对象空指针\n\n优化\n- 榜单 / 歌单卡片信息合并为单行：「N 首」移入标题行，去掉与左上角平台角标重复的平台名与作者行，封面墙与列表统一\n- 曲库 / 榜单所有文字按钮统一压到 32dp（返回榜单 / 播放全部 / 加入队列 / 查看 / 清空队列 / MV 地区 / 类型胶囊），主次按钮视觉语言统一\n- 设置页诊断日志瘦身：去掉长段说明文案，日志尾部改为可折叠，且仅在开启「写入日志」时显示\n- 日志改为单文件 furui.log（上限 80MB，超限只保留最近一段），不再按天分文件\n\n说明\n- 平板（小米 Pad 5）横竖屏、挖孔手机（OnePlus PLU110）横屏、比亚迪车机特供版布局均已真机验证",
   "history": [
+    {
+      "version": "1.4.58",
+      "desc": "新增\n- Android 更新支持新老签名兼容：新签名用户下载 *-signed.apk，旧 debug 签名用户继续下载原文件名 APK；原清单键保持不变，旧客户端仍可正常更新。\n- CI 从同一未签名包生成两套签名 APK，并校验证书、包名、APK 对齐和 SHA256SUMS。\n\n修复\n- 更新器按当前安装证书选择更新包；未知签名、证书读取失败或签名不一致时阻止下载和安装。\n- 补齐 Qt 5/6 Android 证书读取与 JNI 异常处理，避免安装器误报成功。\n\n说明\n- 本版同时包含 v1.4.57 的 QuickJS/SQLite 线程化、更新包 SHA-256、账号同步与扫码代次、主题及看门狗修复。"
+    },
     {
       "version": "1.4.57",
       "desc": "修复\n- QuickJS 音源脚本移至工作线程，脚本死循环不再卡住界面；SQLite 读写迁至独立线程，降低数据库 IO 对界面的阻塞。\n- 更新包增加 SHA-256 校验链，下载完成与安装前均校验，CI 同步发布校验文件。\n- 扫码、账号同步与短信登录增加代次保护；收藏同步遇到缺失状态、超过上限或歌曲补全失败时保留本地缓存，不再误删或截断收藏。\n- 播放器曲中 StoppedState 不再误判为播放结束；修复浅色主题背景与卡片分层、SongRow VIP 标签布局告警。\n\n优化\n- 脚本worker与数据库worker统一清理，避免退出时线程悬挂。"
@@ -236,12 +240,12 @@
     }
   ],
   "downloads": {
-    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.58/FuruiMusic-windows-x64.zip",
-    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.58/FuruiMusic-linux-x86_64.AppImage",
-    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.58/FuruiMusic-macos-x86_64.zip",
-    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.58/FuruiMusic-android-arm64-v8a.apk",
-    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.58/FuruiMusic-android-arm64-v8a-signed.apk",
-    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.58/FuruiMusic-carcompat-netease-arm64-v8a.apk",
-    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.58/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
+    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-windows-x64.zip",
+    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-linux-x86_64.AppImage",
+    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-macos-x86_64.zip",
+    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-android-arm64-v8a.apk",
+    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-android-arm64-v8a-signed.apk",
+    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-carcompat-netease-arm64-v8a.apk",
+    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
   }
 }
