@@ -383,8 +383,12 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
             // ROM 上常常只有一个会报，取较大值；两者都为 0 时保持 0（竖屏/桌面/无挖孔）。
             m_lastSafeLeft = ai.left;
             m_lastSafeRight = ai.right;
-            // 横向「Qt/系统已经让出多少」：窗口没铺满屏宽（系统把窗口摆在挖孔右侧）
-            // 或 Qt 内缩了 contentItem，都算已经让出，只补差额，避免重复内缩出白边。
+            // 横向「已让出」= 窗口本身没铺满屏宽（系统把窗口摆在挖孔右侧，win.x > 0）
+            // 或 Qt 的 contentItem 已按 safeArea 内缩。
+            // 注意这里**不能**把 safeArea.left/right 无条件当成已让出又无条件折抵掉：
+            // 实测 PLU110（挖孔 40dp、包围盒 x0..141 只覆盖屏幕竖直中部 78px 高的小圆孔），
+            // 整块外壳一起让 40dp 会在左边留一条死白带，播放页封面也不贴边，用户明确否掉。
+            // 用户要的是「贴边且完整」：小圆孔不挡内容，外壳从窗口左缘起排即可。
             const int screenW = window->screen() ? window->screen()->geometry().width() : 0;
             qreal qtInsetSide = screenW > 0
                 ? qMax(0.0, static_cast<qreal>(screenW - window->x() - window->width())) : 0.0;
@@ -403,6 +407,10 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
             qtInsetTop = qMax(qtInsetTop, m_lastSafeTop);
             m_lastSafeLeft = qMax(m_lastSafeLeft, static_cast<qreal>(safeArea.left()));
             m_lastSafeRight = qMax(m_lastSafeRight, static_cast<qreal>(safeArea.right()));
+            // safeArea 的横向内缩同样算作「已让出」：Qt 报出了 safeArea.left/right，
+            // 说明窗口坐标系已经把挖孔那一条排除，外壳再补一次就会多出一条 40dp 死白带
+            // （PLU110 实测：补了之后导航胶囊从 6dp 挪到 46dp，播放页封面也不贴边，
+            // 用户明确否掉）。真正需要补的只有「系统既没挪窗口、也没报 safeArea」的情况。
             qtInsetSide = qMax(qtInsetSide, static_cast<qreal>(safeArea.left()));
             qtInsetSide = qMax(qtInsetSide, static_cast<qreal>(safeArea.right()));
 #endif
