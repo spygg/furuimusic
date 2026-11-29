@@ -123,6 +123,22 @@ AndroidInsets queryAndroidInsets(qreal devicePixelRatio)
             }
         }
     }
+    // 横屏挖孔在左/右：statusBars() 在多数 ROM 上不含挖孔这一条，Qt 的
+    // safeAreaMargins 又可能只报 0，两个来源都不可靠时左侧内容就被摄像头裁掉
+    // （用户反馈「挖孔全面屏横屏太靠左」）。这里直接问 DisplayCutout 的左右安全区
+    // 做兜底，只补 l/r，不碰 top（top 要的是纯状态栏高度，见上）。
+    if (sdkInt >= 28) {
+        QJniObject cutout = insets.callObjectMethod(
+            "getDisplayCutout", "()Landroid/view/DisplayCutout;");
+        if (cutout.isValid()) {
+            const jint cutoutLeft = cutout.callMethod<jint>("getSafeInsetLeft");
+            const jint cutoutRight = cutout.callMethod<jint>("getSafeInsetRight");
+            if (cutoutLeft > l)
+                l = cutoutLeft;
+            if (cutoutRight > r)
+                r = cutoutRight;
+        }
+    }
     if (l == 0 && t == 0 && r == 0 && b == 0)
         return out;
 
@@ -333,6 +349,7 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
         if (ai.valid) {
             m_lastOsLeft = ai.left;
             m_lastOsTop = ai.top;
+            m_lastOsRight = ai.right;
             m_insetRetries = 0;
         } else if (m_insetRetries < 6) {
             ++m_insetRetries;
@@ -362,6 +379,15 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
             // 「窗口让出 0 / safeTop=40」，都只补真正的缺口；真正 edge-to-edge 且
             // 两个来源都是 0 的机型仍会补满 ai.top，不会出现贴住状态栏的回归。
             qreal qtInsetTop = qMax(0.0, static_cast<qreal>(screenH - window->height()));
+            // 横屏挖孔的左/右安全区：Qt 的 safeAreaMargins 与 JNI DisplayCutout 在不同
+            // ROM 上常常只有一个会报，取较大值；两者都为 0 时保持 0（竖屏/桌面/无挖孔）。
+            m_lastSafeLeft = ai.left;
+            m_lastSafeRight = ai.right;
+            // 横向「Qt/系统已经让出多少」：窗口没铺满屏宽（系统把窗口摆在挖孔右侧）
+            // 或 Qt 内缩了 contentItem，都算已经让出，只补差额，避免重复内缩出白边。
+            const int screenW = window->screen() ? window->screen()->geometry().width() : 0;
+            qreal qtInsetSide = screenW > 0
+                ? qMax(0.0, static_cast<qreal>(screenW - window->x() - window->width())) : 0.0;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
             const QMargins safeArea = window->safeAreaMargins();
             const qreal safeTop = static_cast<qreal>(safeArea.top());
@@ -375,14 +401,24 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
             if (!imeVisible && !topPolluted)
                 m_lastSafeTop = safeTop;
             qtInsetTop = qMax(qtInsetTop, m_lastSafeTop);
-            // 横屏挖孔在左侧时 Qt 同样把内容区从左边内缩 safeAreaMargins().left()，
-            // 记录下来供窗口级背景反向延伸盖住挖孔那条（与顶部 osSafeTop 同理）。
-            m_lastSafeLeft = static_cast<qreal>(safeArea.left());
+            m_lastSafeLeft = qMax(m_lastSafeLeft, static_cast<qreal>(safeArea.left()));
+            m_lastSafeRight = qMax(m_lastSafeRight, static_cast<qreal>(safeArea.right()));
+            qtInsetSide = qMax(qtInsetSide, static_cast<qreal>(safeArea.left()));
+            qtInsetSide = qMax(qtInsetSide, static_cast<qreal>(safeArea.right()));
 #endif
             const qreal missingTop = ai.top - qtInsetTop;
             if (missingTop > 1.0)
                 t = qMin(missingTop, ai.top);   // 钳制，防挖孔并集偏高补过头
 
+            // 横向同理：横屏挖孔在左/右时，只有「系统没让出」的机型才由 QML 补边距。
+            // 旧版把 osSafeLeft 当负 margin 用（insetLeft - osSafeLeft），Qt 6.9+ 关掉
+            // 自动 padding 后等于把整块外壳推出窗口左侧，导航栏被裁掉一半。
+            const qreal missingLeft = m_lastSafeLeft - qtInsetSide;
+            if (missingLeft > 1.0)
+                l = qMin(missingLeft, m_lastSafeLeft);
+            const qreal missingRight = m_lastSafeRight - qtInsetSide;
+            if (missingRight > 1.0)
+                r = qMin(missingRight, m_lastSafeRight);
             // 底部同理（原来 Android 路径从不给 b 赋值）：targetSdk 35 强制
             // edge-to-edge 时 Qt 不让出导航栏、availableGeometry 也等于整屏，
             // 底部边距恒 0 —— 三键导航条直接盖住播放页底部那排控制键（真机截图）。
@@ -494,15 +530,17 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
     if (!s_firstInsetsLog && qFuzzyCompare(l, m_insetLeft) && qFuzzyCompare(t, m_insetTop)
         && qFuzzyCompare(r, m_insetRight) && qFuzzyCompare(b, m_insetBottom)
         && qFuzzyCompare(m_lastSafeTop, m_emittedSafeTop)
-        && qFuzzyCompare(m_lastSafeLeft, m_emittedSafeLeft))
+        && qFuzzyCompare(m_lastSafeLeft, m_emittedSafeLeft)
+        && qFuzzyCompare(m_lastSafeRight, m_emittedSafeRight))
         return;
     s_firstInsetsLog = false;
     // 每次安全区变化都留一行：现场排查「界面被挤到顶部 / 留白太大」时，
     // 一眼能看出是窗口被压扁、系统栏占位，还是两套算法给出了不同答案
-    qInfo("insets: win=%dx%d at %d,%d os=%d,%d safeT/L=%.0f/%.0f ime=%d src=%s -> %d,%d,%d,%d",
+    qInfo("insets: win=%dx%d at %d,%d os=%d,%d,%d safeT/L/R=%.0f/%.0f/%.0f ime=%d src=%s -> %d,%d,%d,%d",
           window ? int(window->width()) : -1, window ? int(window->height()) : -1,
           window ? window->x() : -1, window ? int(window->y()) : -1,
-          int(m_lastOsLeft), int(m_lastOsTop), m_lastSafeTop, m_lastSafeLeft,
+          int(m_lastOsLeft), int(m_lastOsTop), int(m_lastOsRight),
+          m_lastSafeTop, m_lastSafeLeft, m_lastSafeRight,
           int(imeVisible),
           fromPlatform ? "os" : "fallback",
           int(l), int(t), int(r), int(b));
@@ -512,6 +550,7 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
     m_insetBottom = b;
     m_emittedSafeTop = m_lastSafeTop;
     m_emittedSafeLeft = m_lastSafeLeft;
+    m_emittedSafeRight = m_lastSafeRight;
     emit insetsChanged();
 }
 

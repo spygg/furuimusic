@@ -59,7 +59,11 @@ class PlatformAdapter : public QObject {
     Q_PROPERTY(qreal statusBarTop READ statusBarTop NOTIFY insetsChanged)
     // 同 osSafeTop，只是横屏挖孔在左侧时 Qt 对内容区做的横向内缩量
     // （safeAreaMargins.left）。窗口级背景要盖住挖孔那条必须知道它。
+    // 取 safeAreaMargins.left 与 JNI DisplayCutout.safeInsetLeft 的较大值：
+    // 部分 ROM 只在其中一处上报，单看一个来源会得到 0，横屏左侧内容就被挖孔裁掉。
     Q_PROPERTY(qreal osSafeLeft READ osSafeLeft NOTIFY insetsChanged)
+    // 同上，挖孔在右侧（另一方向旋转）时的横向内缩量。
+    Q_PROPERTY(qreal osSafeRight READ osSafeRight NOTIFY insetsChanged)
     // 触控优先：车机即使跑桌面壳也是手指操作，hover 才有的入口必须常驻可见。
     // 桌面端按系统上报的输入设备自动判断（有触摸屏即为真），不再提供手开关。
     Q_PROPERTY(bool touchPrimary READ touchPrimary NOTIFY touchPrimaryChanged)
@@ -110,6 +114,7 @@ public:
     qreal osSafeTop() const { return m_lastSafeTop; }
     qreal statusBarTop() const { return m_lastOsTop; }
     qreal osSafeLeft() const { return m_lastSafeLeft; }
+    qreal osSafeRight() const { return m_lastSafeRight; }
     qreal insetRight() const { return m_insetRight; }
     qreal insetBottom() const { return m_insetBottom; }
 
@@ -150,13 +155,16 @@ private:
     // 最近一次系统上报的原始 insets（扣掉 Qt 已让出的部分之前），只用于日志排查
     qreal m_lastOsLeft = 0;
     qreal m_lastOsTop = 0;
+    qreal m_lastOsRight = 0;
     // Qt safeAreaMargins().top()/left() 的原始值（钳制前），供窗口背景反向延伸覆盖状态栏/挖孔
     qreal m_lastSafeTop = 0;
     qreal m_lastSafeLeft = 0;
+    qreal m_lastSafeRight = 0;
     // 上次 emit insetsChanged 时的 safeArea 快照：横竖屏 l/t/r/b 都是 0 时
     // 靠它判断原始安全区是否已变，避免 osSafeLeft/osSafeTop 绑定刷新不到。
     qreal m_emittedSafeTop = 0;
     qreal m_emittedSafeLeft = 0;
+    qreal m_emittedSafeRight = 0;
     // 窗口矩形变化时打一行几何日志（旋转/分屏/上下分屏切换时定位问题用）
     QRect m_lastGeom;
 };

@@ -52,7 +52,9 @@ ApplicationWindow {
         // 背景要盖住状态栏那条，必须反向延伸回去：topMargin = -osSafeTop。
         anchors.fill: parent
         anchors.topMargin: -platform.osSafeTop
-        // 横屏挖孔在左侧：Qt 把内容区从左边内缩 osSafeLeft，背景反向延伸盖住那条白边
+        // 横屏挖孔在左侧：系统把内容区让出 osSafeLeft 时窗口本身可能仍铺满整屏，
+        // 背景要盖住摄像头那条（不然是一条黑/白竖条），所以向左反向延伸。
+        // 内容区（外壳）由下面的 insetLeft 负责内缩，两者互不影响。
         anchors.leftMargin: -platform.osSafeLeft
         visible: platform.isMobile && theme.coverLyricBackground
                  && shell.item && shell.item.pageIndex !== 2 && shell.item.pageIndex !== 3
@@ -220,10 +222,12 @@ ApplicationWindow {
         // 外壳重建次数：形态切换的回归指标，来回切四种形态时它只应在真正跨阈值时增长
         property int swaps: 0
         anchors.fill: parent
-        // 安全区：状态栏/导航栏/刘海占掉的边距，直接内缩内容区，页面无需各自猜
-        // 左侧：横屏挖孔在左侧时 Qt 已把 contentItem 内缩 osSafeLeft，这里反向减掉，
-        // 让内容顶到屏幕最左、左侧不留那条 margin。竖屏 osSafeLeft=0 不受影响
-        // （竖屏顶部仍保留安全区，按钮要避开挖孔）；桌面恒 0。
+        // 安全区：状态栏/导航栏/刘海占掉的边距，直接内缩内容区，页面无需各自猜。
+        // 四边统一用「差额」语义：insetLeft/Right/Top/Bottom 都是 C++ 算出的
+        // 「系统还没让出、需要 QML 自己补」的量——系统把窗口摆在挖孔右侧时为 0，
+        // 不会重复内缩。横屏挖孔的左/右现在也走这套（旧版是 insetLeft - osSafeLeft，
+        // 负 margin 把整块外壳推出窗口左侧，导航栏被裁掉一半，用户反馈「横屏太靠左」）。
+        // 现在只补正数差额，内容正好贴着摄像头边缘开始——贴边但完整。
         // 顶部：MV 全屏时去掉安全区内缩（margin=0，让黑底视频铺满状态栏/挖孔区）。
         // 不能用负值：anchors.fill + 负 topMargin 在本机把 Loader 高度从 1612 算成 321，
         // 视频和控制条全挤在顶部一小条。margin=0 既铺满又不会触发塌缩。
@@ -258,7 +262,7 @@ ApplicationWindow {
         readonly property bool carNoTopInset: Qt.platform.os === "android"
                                               && platform.isMobile
                                               && !anyTopInset
-        anchors.leftMargin: platform.insetLeft - platform.osSafeLeft
+        anchors.leftMargin: platform.insetLeft
         anchors.rightMargin: platform.insetRight
         anchors.topMargin: shell.item && shell.item.pageIndex === 4
                            ? 0 : (landscapeShell
