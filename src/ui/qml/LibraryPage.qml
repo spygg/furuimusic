@@ -362,10 +362,11 @@ Item {
     readonly property int gridColumns: Math.max(2, Math.min(6,
         Math.floor(Math.max(340, libraryArea.width) / 170)))
     readonly property real gridCellWidth: Math.max(120, libraryArea.width / gridColumns)
-    // 封面正方形边长 = 格宽 - 卡片内边距 32，文字区固定 76；按整格宽算会每格多 32px 空白
+    // 封面正方形边长 = 格宽 - 卡片内边距 32，文字区按行数给高度；按整格宽算
+    // 会每格多 32px 空白。
+    // 歌曲卡（歌手 · 专辑）保留两行；歌单/榜单/合集一律单行——曲目数已经放在
+    // 标题行右侧，作者名（歌单 owner 常常就是平台名或与标题相同）不再单独占一行。
     readonly property real gridCellHeight: gridCellWidth + 44
-    // 没有第二行说明的卡片（发现榜单/汽水歌单）：曲目数已在标题行，
-    // 文字区只剩一行标题，格高比常规卡再矮一行，同屏能多显示一行卡片
     readonly property real gridCellHeightCompact: gridCellWidth + 28
     // 响应式左右留白
     readonly property real sideMargin: Math.max(16, Math.min(36, Math.round(root.width * 0.035)))
@@ -384,14 +385,9 @@ Item {
     }
 
     // 封面卡片标题行右侧的曲目数。平台名已经由封面左上角角标（badge）给出，
-    // 曲目数也从副标题挪到标题行，整张卡少占一行高度。
+    // 曲目数也从副标题挪到标题行，整张卡只占一行标题的高度。
     function countLabel(count) {
         return count > 0 ? count + " 首" : ""
-    }
-
-    // 卡片第二行只剩歌单作者（没有作者就整行不显示）
-    function ownerLabel(owner) {
-        return (owner && owner.length > 0) ? owner : ""
     }
 
     function selectedSourceId() {
@@ -1187,7 +1183,6 @@ Item {
                                         Layout.fillWidth: true
                                         text: (model.count > 0 ? model.count + " 首 · " : "")
                                               + model.sourceName
-                                              + (model.owner.length > 0 ? " · " + model.owner : "")
                                         color: cSub
                                         font.pixelSize: theme.fontSm
                                         elide: Text.ElideRight
@@ -1257,7 +1252,7 @@ Item {
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                         model: app.playlists
                         cellWidth: root.gridCellWidth
-                        cellHeight: root.gridCellHeight
+                        cellHeight: root.gridCellHeightCompact
                         visible: root.gridView && root.openPlaylistTitle === ""
 
                         delegate: Item {
@@ -1272,7 +1267,6 @@ Item {
                                 anchors.fill: parent
                                 anchors.margins: 1
                                 title: model.title
-                                subtitle: root.ownerLabel(model.owner)
                                 meta: root.countLabel(model.count)
                                 cover: model.cover
                                 badge: model.sourceName
@@ -2514,7 +2508,6 @@ Item {
                                                 Layout.fillWidth: true
                                                 text: (model.count > 0 ? model.count + " 首 · " : "")
                                                       + model.sourceName
-                                                      + (model.owner.length > 0 ? " · " + model.owner : "")
                                                 color: cSub
                                                 font.pixelSize: theme.fontSm
                                                 elide: Text.ElideRight
@@ -2552,7 +2545,7 @@ Item {
                                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                                 model: app.searchPlaylists
                                 cellWidth: root.gridCellWidth
-                                cellHeight: root.gridCellHeight
+                                cellHeight: root.gridCellHeightCompact
                                 visible: !searchView.songMode && root.gridView && count > 0
                                 // 包一层 Item 挂收藏角标：AlbumCard 只有 clicked 信号，
                                 // 右上角心形不挡卡片点击（MouseArea 在卡片上层，只占角上 34dp）
@@ -2566,7 +2559,6 @@ Item {
                                         anchors.fill: parent
                                         anchors.margins: 1
                                         title: model.title
-                                        subtitle: root.ownerLabel(model.owner)
                                         meta: root.countLabel(model.count)
                                         cover: model.cover
                                         badge: model.sourceName

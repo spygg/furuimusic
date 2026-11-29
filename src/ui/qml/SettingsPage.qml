@@ -34,6 +34,7 @@ Item {
     // 全展开会把设置页撑得很长；点标题即可展开/收起。
     property bool sourcesExpanded: false
 
+
     // themeCombo.currentIndex 已经绑到 theme.mode，外部（标题栏快捷按钮）改主题时会自动跟随，
     // 这里再用 Connections 赋值等于把绑定改成一次性数值，反而让后续变化失效
 
@@ -552,7 +553,12 @@ Item {
                     Text {
                         id: diagText
                         width: parent.width
-                        text: (typeof diag !== "undefined" && diag.lastReport.length > 0)
+                        // lastReport 在首次进入曲库页之前是 null（QRect 尚未采集），
+                        // 直接取 .length 会抛 TypeError，这里按空串兜底
+                        // lastReport 在首次采集前是空串；退出时引擎析构还可能让 diag 变空，
+                        // 两种都要兜住，否则控制台会刷 TypeError
+                        text: (typeof diag !== "undefined" && diag !== null
+                               && (diag.lastReport || "").length > 0)
                               ? diag.lastReport
                               : "（还没有布局快照：切换一次页面或转一次屏就会记录）"
                         color: cSub

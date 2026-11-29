@@ -237,6 +237,10 @@ int main(int argc, char *argv[])
     // 截图/自检用：FURUI_THEME=light|dark 只影响本次运行，不写回设置
     if (!qEnvironmentVariableIsEmpty("FURUI_THEME"))
         theme.previewMode(qEnvironmentVariable("FURUI_THEME"));
+    // 现场诊断对象必须声明在 engine 之前：局部对象按声明逆序析构，
+    // 声明在 engine 后面会先于引擎销毁，而 QML 在析构过程中仍可能重新求值绑定，
+    // 那时 diag 已是空指针，退出时刷出一堆 "Cannot read property ... of null"。
+    Furui::Diagnostics diag;
     QQmlApplicationEngine engine;
     // Qt5 + 自编译 FFmpeg 后端才注册；Qt6 用官方 QtMultimedia 插件，不链接 FFmpeg。
     // MvMedia5Ffmpeg.qml 只会在 platform.ffmpegBackend 为 true 时被 Loader 加载。
@@ -271,7 +275,6 @@ int main(int argc, char *argv[])
                                              Furui::UpdateChecker::instance());
     // 现场诊断：车机/一体机没有 adb，QML 把窗口、安全区、外壳、页面几何推给 diag，
     // 统一进日志；设置页可一键复制/分享整份报告（相当于远程取一次 adb 现场）。
-    Furui::Diagnostics diag;
     engine.rootContext()->setContextProperty(QStringLiteral("diag"), &diag);
     // QML 组件加载失败时 Qt 只在部分路径打印警告；排障时打开 FURUI_QML_WARN=1 可确保全量输出，
     // 否则 Loader 静默变成空壳（status=Error）很难定位。
