@@ -314,6 +314,12 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
 {
     qreal l = 0, t = 0, r = 0, b = 0;
     bool fromPlatform = false;
+    // IME 可见性提前取：部分 GSI 机型把软键盘高度算进 safeArea.top（实测 40dp 状态栏
+    // 被污染到 96dp），Qt 6.9+ 的 ApplicationWindow 会自动把这个值绑到 contentItem 的
+    // topPadding，键盘一弹整页就下移 56dp。IME 可见期间必须冻结安全区快照（见下面
+    // m_lastSafeTop 的更新），并让 QML 用 osSafeTop 显式覆盖自动绑定。
+    const QInputMethod *ime = QGuiApplication::inputMethod();
+    const bool imeVisible = ime && ime->isVisible();
 #if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     // ---- Android：顶部边距用「JNI 系统状态栏 − Qt 已让出高度」补差额，绝不恒为 0 ----
     // 之前 f34967e 把边距全设 0，只适合 Qt 已把窗口摆到状态栏下沿的机型；在强制
@@ -359,8 +365,16 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
             const QMargins safeArea = window->safeAreaMargins();
             const qreal safeTop = static_cast<qreal>(safeArea.top());
-            qtInsetTop = qMax(qtInsetTop, safeTop);
-            m_lastSafeTop = safeTop;
+            // 冻结被 IME 污染的 safeArea.top：键盘弹出时它从 40 跳到 96，
+            // 若照常更新会让差额算法与 QML 的自动 padding 同时把它当成真实状态栏，
+            // 页面在输入全程下移 56dp。IME 可见期间沿用上一次的干净快照。
+            // ime->isVisible() 在 adjustResize 机型（GSI/模拟器实测）上常常报 false——
+            // 键盘已经把窗口压小、Qt 并不认为 IME 「覆盖」了内容，所以再用「超过系统
+            // 状态栏高度」兜底：ai.top 已含挖孔并集，safeArea.top 不该比它更大。
+            const bool topPolluted = ai.top > 0 && safeTop > ai.top + 1.0;
+            if (!imeVisible && !topPolluted)
+                m_lastSafeTop = safeTop;
+            qtInsetTop = qMax(qtInsetTop, m_lastSafeTop);
             // 横屏挖孔在左侧时 Qt 同样把内容区从左边内缩 safeAreaMargins().left()，
             // 记录下来供窗口级背景反向延伸盖住挖孔那条（与顶部 osSafeTop 同理）。
             m_lastSafeLeft = static_cast<qreal>(safeArea.left());
@@ -439,8 +453,6 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
     // 两边叠加等于「扣两次」：窗口 527dp 再减掉 265dp 键盘，内容区只剩一百多 dp，
     // 表现就是曲库页一点搜索框，页头和底部标签栏被挤成顶部薄薄一条、下面一片空白。
     // 键盘可见时底部安全区没有意义（那块空间已被键盘盖住），直接清零；收起后按系统栏重算。
-    const QInputMethod *ime = QGuiApplication::inputMethod();
-    const bool imeVisible = ime && ime->isVisible();
 #if defined(Q_OS_ANDROID)
     if (imeVisible)
         b = 0;

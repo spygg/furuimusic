@@ -110,6 +110,30 @@ Item {
     // 横屏手机（高度 < 420dp）内容区只有 300dp 上下，底部两栏必须进一步收薄
     readonly property bool shortViewport: root.height < 420
 
+    // 现场诊断：移动壳的真实几何（页面区起点、底部两栏占位），由 Main.qml 收集
+    function diagMetrics() {
+        const stack = pageStack.mapToItem(root, 0, 0)
+        const out = {
+            "mob.sideNav": root.sideNav,
+            "mob.navRailWidth": root.navRailWidth,
+            "mob.shortViewport": root.shortViewport,
+            "mob.stack.x": Math.round(stack.x),
+            "mob.stack.y": Math.round(stack.y),
+            "mob.stack.w": Math.round(pageStack.width),
+            "mob.stack.h": Math.round(pageStack.height),
+            "mob.bottomBar.h": Math.round(bottomBar.height),
+            "mob.miniBar.h": Math.round(miniBar.visible ? miniBar.height : 0),
+            "mob.tabBar.h": Math.round(tabBar.visible ? tabBar.height : 0)
+        }
+        // 曲库页在 StackLayout 里被隐藏时 height=0，量出来的都是假值；
+        // 只有它真的在前台才带上这组度量。
+        const lib = (pageStack.currentIndex === 0 && libraryPage)
+                    ? libraryPage.diagMetrics() : null
+        for (const k in lib)
+            out[k] = lib[k]
+        return out
+    }
+
     // 背景已提到窗口级（Main.qml 的 Backdrop），铺满整窗含状态栏/挖孔区，
     // 让透明状态栏透出的是同一张模糊封面，与页面内容区上下连成一片。
     // 这里不再画外壳背景或兜底实色，否则会盖住窗口底图、在状态栏下沿留出接缝。
@@ -142,7 +166,7 @@ Item {
                 playerPageMobile.playEntrance()
         }
 
-        LibraryPage { onArtBackdrop: theme.coverLyricBackground }
+        LibraryPage { id: libraryPage; onArtBackdrop: theme.coverLyricBackground }
         // 移动端迷你条只有一条进度线，播放页承担完整的进度/音量/切歌控件
         PlayerPage {
             id: playerPageMobile
@@ -192,11 +216,13 @@ Item {
             color: cCard
             border.color: cLine
             border.width: 1
-            // 还没选中任何一首歌时整条隐藏：空胶囊占着 58dp 高度只是噪音
+            // 还没选中任何一首歌时整条隐藏：空胶囊占着 58dp 高度只是噪音。
+            // 搜索时也不再隐藏：它一消失，bottomBar 变矮、pageStack 变高，
+            // 曲库页内容区跟着重排，点一下搜索框整页就抖（用户反馈）。
+            // adjustResize 已把键盘高度从窗口里扣掉，播放条只会贴在键盘上沿，
+            // 不会盖住搜索结果，保持显示反而让布局全程恒定。
             visible: root.pageIndex !== 1 && root.pageIndex !== 4
                      && app.currentTitle.length > 0
-                     // 曲库页搜索时隐藏：软键盘弹出会把页面区压扁，播放栏再占位就盖住搜索结果
-                     && !(root.pageIndex === 0 && app.searchActive)
 
             // 底部内嵌进度：低对比底槽 + 半透明进度填充。
             // 之前是单个满饱和绿 Rectangle 且同时设了 anchors.left/right 与 width——

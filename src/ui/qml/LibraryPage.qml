@@ -10,17 +10,86 @@ Item {
     // 标题栏 + 播放栏 + 页头会把结果区压到几十 dp，看起来像「不能滚动」。
     // 这里压缩页头间距、给结果区保底高度，并给每个结果视图挂可见滚动条；
     // 不套整页 Flickable，避免与 ListView/GridView 形成同向嵌套滚动互抢手势。
-    readonly property bool shortViewport: root.height < 620
+    //
+    // 布局基准高度 layoutHeight：搜索框一聚焦，页面可用高度就会变——Android
+    // adjustResize 把软键盘的高度从窗口里扣掉（手机），悬浮键盘不压缩窗口但
+    // 外壳会隐藏迷你播放条（平板）。若所有响应式判定都跟着实时 height 走，
+    // 点一下搜索框整页就重排一次（用户反馈「获取焦点整个页面变化、布局抖动」，
+    // 平板尤其明显）。输入期间冻结基准高度，退出搜索再解锁，布局全程恒定。
+    property real frozenLayoutHeight: -1
+    readonly property bool layoutFrozen: root.frozenLayoutHeight > 0
+    readonly property real layoutHeight: root.layoutFrozen ? root.frozenLayoutHeight
+                                                           : root.height
+    readonly property bool shortViewport: root.layoutHeight < 620
+    // 键盘没弹起时的高度的最近记录：个别机型会先压缩窗口、后发焦点事件，
+    // 这时直接读 root.height 会把「键盘压缩后的高度」冻进去（页头会一直保持紧凑）。
+    // 键盘可见期间不更新，冻结取两者的较大值，保证拿到的是输入前的真实高度。
+    property real stableHeight: root.height
+    onHeightChanged: {
+        if (!root.layoutFrozen && !Qt.inputMethod.visible)
+            root.stableHeight = root.height
+    }
+    // 冻结/解冻布局基准。冻结只在输入会话期间保持；解冻推迟到键盘收起动画
+    // 结束后（240ms）再执行，否则「退出搜索」瞬间窗口还是压缩高度，
+    // 立刻解锁会让页头再跳一次。
+    function freezeLayout() {
+        unfreezeTimer.stop()
+        if (!root.layoutFrozen)
+            root.frozenLayoutHeight = Math.max(root.height, root.stableHeight)
+    }
+    function unfreezeLayout() {
+        unfreezeTimer.restart()
+    }
     // 页头留白：安全区（状态栏/挖孔）已由外壳 platform.insetTop 统一内缩，
     // 这里只留少量呼吸空间，避免与 insetTop 叠加后顶部空白偏大（旧值 14/24/8/12）。
-    readonly property real pageTop: shortViewport ? (root.height < 420 ? 4 : 6)
+    // 横屏矮视口（模拟器/车机 1920x1080 这类）：顶部再收紧、底部多留呼吸，
+    // 解决「上面大下面距离又太小」——状态栏已占掉顶部空间，页头不该再大边距；
+    // 底部给卡片列表留缓冲，最后一行不会贴死屏幕底边。
+    readonly property real pageTop: shortViewport ? (root.layoutHeight < 420 ? 2 : 4)
                                                   : (root.width < 700 ? 5 : 10)
     readonly property real pageGap: shortViewport ? 8 : 12
-    readonly property real pageBottom: shortViewport ? 8 : 12
+    readonly property real pageBottom: shortViewport ? 20 : 12
     // 页头两行（搜索行 + 我的歌单/刷新歌单 胶囊行）默认各 48dp，合计近百：
     // 平板横屏/车机矮屏的逻辑高度常常只有 270~450dp，光页头就吃掉一半，
-    // 矮窗口里把它们压到 40dp，把高度让给内容区
+    // 矮窗口里把它们压到 40dp，把高度让给内容区。
+    // 行高只跟冻结后的 layoutHeight 走，搜索全程（含键盘弹起/播放条让位）不变。
     readonly property int headerRowH: root.shortViewport ? 40 : theme.touchMin
+    // 页头操作胶囊/ Tab 的紧凑高度：独立于搜索框的 headerRowH。
+    // 用户反馈这些文字按钮「丑、占地方、高度偏大」，从 40/48 收紧到 30/34，
+    // 字号 13→12、左右内边距 32→20。搜索框高度不受影响（继续用 headerRowH）。
+    readonly property int chipH: root.shortViewport ? 30 : 34
+
+    // 现场诊断：曲库页的真实几何。顶部留白偏大 / 卡片被底部裁切这类问题，
+    // 靠这几条就能判断是页内边距、页头行高，还是网格可用高度算错。
+    function diagMetrics() {
+        const box = searchBox.mapToItem(root, 0, 0)
+        return {
+            "lib.shortViewport": root.shortViewport,
+            "lib.layoutHeight": Math.round(root.layoutHeight),
+            "lib.frozenLayoutHeight": Math.round(root.frozenLayoutHeight),
+            "lib.pageTop": Math.round(root.pageTop),
+            "lib.pageBottom": Math.round(root.pageBottom),
+            "lib.pageGap": Math.round(root.pageGap),
+            "lib.headerRowH": root.headerRowH,
+            "lib.chipH": root.chipH,
+            "lib.searchBox.x": Math.round(box.x),
+            "lib.searchBox.y": Math.round(box.y),
+            "lib.searchBox.w": Math.round(searchBox.width),
+            "lib.searchBox.h": Math.round(searchBox.height),
+            "lib.grid.h": Math.round(playlistGrid.height),
+            "lib.grid.cellW": Math.round(playlistGrid.cellWidth),
+            "lib.grid.cellH": Math.round(playlistGrid.cellHeight)
+        }
+    }
+    // 外壳侧搜索态变化时的兜底：变 true 时若还没冻结（例如仅 searchMode 变化
+    // 而输入框尚未聚焦的路径）补一次冻结；归零则尝试解冻（键盘已收起才真正解锁）。
+    Connections {
+        target: app
+        function onSearchActiveChanged() {
+            if (app.searchActive) root.freezeLayout()
+            else root.unfreezeLayout()
+        }
+    }
 
     readonly property bool isDark: theme.dark
     readonly property color cBg: theme.bg
@@ -57,8 +126,11 @@ Item {
     property bool gridView: true
     // 用户手动点过「卡片 ↔ 列表」后就不再按形态自动切，避免横竖屏来回转时反复覆盖用户选择
     property bool gridViewByUser: false
-    // 横屏手机内容高度只剩 300dp 上下，封面卡片一格就占满，等于看不见几行
-    readonly property bool shortLandscape: root.height < 460 && root.width > root.height
+    // 横屏手机内容高度只剩 300dp 上下，封面卡片一格就占满，等于看不见几行。
+    // 同样用布局基准高度：否则手机横屏搜索时键盘一压缩窗口，卡片墙会突然
+    // 自动切成列表（整页「变样」），退出搜索又切回来。
+    readonly property bool shortLandscape: root.layoutHeight < 460
+                                           && root.width > root.layoutHeight
     onShortLandscapeChanged: {
         if (!root.gridViewByUser)
             root.gridView = !root.shortLandscape
@@ -94,10 +166,17 @@ Item {
             app.searchActive = false
         }
     }
-    // 搜索态变化时通知外壳：搜索时隐藏迷你播放条，给结果区和软键盘腾出空间，
-    // 避免播放栏压住搜索内容（矮屏/键盘弹出时尤其明显）。输入框持有焦点（键盘开着）
-    // 同样算搜索态，与 keyword.onActiveFocusChanged 双向对齐。
-    onSearchModeChanged: app.searchActive = root.searchMode || keyword.activeFocus
+    // 搜索态变化时同步给外壳（app.searchActive）。外壳已不再用它改变布局
+    // （迷你播放条在搜索时保持显示，否则底部栏高度一变整页就重排），
+    // 现在只作为「正在输入」的统一状态位供诊断/后续功能使用。
+    // 输入框持有焦点（键盘开着）同样算搜索态，与 keyword.onActiveFocusChanged 双向对齐。
+    // 注意：曲库页自身布局已不再依赖它，改由 frozenLayoutHeight 冻结，
+    // 避免播放条显隐反过来改变本页可用高度造成整页抖动。
+    onSearchModeChanged: {
+        app.searchActive = root.searchMode || keyword.activeFocus
+        if (!root.searchMode && !keyword.activeFocus)
+            root.unfreezeLayout()
+    }
     // 软键盘收起（返回键 / 点空白）时若输入框已空，结束搜索态。
     // 焦点往往还留在输入框上，光靠 onActiveFocusChanged 清不掉，迷你播放条会一直不回来。
     // 用属性绑定监听输入法可见性（比 Connections target 到 Qt.inputMethod 更稳）。
@@ -174,6 +253,18 @@ Item {
         id: historyHideTimer
         interval: 250
         onTriggered: root.historyOpen = false
+    }
+    // 解冻布局基准：等键盘收起（adjustResize 会把窗口高度慢慢还原）再解锁，
+    // 仍处于输入会话时直接放弃，等下一次收尾。
+    Timer {
+        id: unfreezeTimer
+        interval: 240
+        onTriggered: {
+            if (root.keyword.activeFocus || root.searchMode || root.historyOpen
+                || Qt.inputMethod.visible)
+                return
+            root.frozenLayoutHeight = -1
+        }
     }
 
     // 封面长按菜单：一份共享 Menu 服务所有歌单网格，弹出前写入当前项上下文
@@ -273,6 +364,9 @@ Item {
     readonly property real gridCellWidth: Math.max(120, libraryArea.width / gridColumns)
     // 封面正方形边长 = 格宽 - 卡片内边距 32，文字区固定 76；按整格宽算会每格多 32px 空白
     readonly property real gridCellHeight: gridCellWidth + 44
+    // 没有第二行说明的卡片（发现榜单/汽水歌单）：曲目数已在标题行，
+    // 文字区只剩一行标题，格高比常规卡再矮一行，同屏能多显示一行卡片
+    readonly property real gridCellHeightCompact: gridCellWidth + 28
     // 响应式左右留白
     readonly property real sideMargin: Math.max(16, Math.min(36, Math.round(root.width * 0.035)))
 
@@ -287,6 +381,17 @@ Item {
         if (n >= 100000000) return (n / 100000000).toFixed(1) + "亿"
         if (n >= 10000) return (n / 10000).toFixed(1) + "万"
         return String(Math.floor(n))
+    }
+
+    // 封面卡片标题行右侧的曲目数。平台名已经由封面左上角角标（badge）给出，
+    // 曲目数也从副标题挪到标题行，整张卡少占一行高度。
+    function countLabel(count) {
+        return count > 0 ? count + " 首" : ""
+    }
+
+    // 卡片第二行只剩歌单作者（没有作者就整行不显示）
+    function ownerLabel(owner) {
+        return (owner && owner.length > 0) ? owner : ""
     }
 
     function selectedSourceId() {
@@ -419,8 +524,8 @@ Item {
             // 刷新歌单：主色实填充（与搜索页「播放全部」同一套主按钮语言）
             Rectangle {
                 visible: !parent.compact
-                implicitWidth: refreshText.implicitWidth + 32
-                implicitHeight: root.headerRowH
+                implicitWidth: refreshText.implicitWidth + 20
+                implicitHeight: root.chipH
                 radius: height / 2
                 color: refreshMa.pressed ? Qt.darker(cPrimary, 1.3)
                        : (refreshMa.containsMouse ? Qt.darker(cPrimary, 1.15) : cPrimary)
@@ -430,7 +535,7 @@ Item {
                     text: root.tabIndex === 4 ? "刷新榜单"
                           : (root.tabIndex === 5 ? "刷新 MV" : "刷新歌单")
                     color: "#FFFFFF"
-                    font.pixelSize: 13
+                    font.pixelSize: 12
                     font.bold: true
                 }
                 MouseArea {
@@ -462,8 +567,8 @@ Item {
             // 刷新（窄屏图标版）
             Rectangle {
                 visible: parent.compact
-                implicitWidth: root.headerRowH
-                implicitHeight: root.headerRowH
+                implicitWidth: root.chipH
+                implicitHeight: root.chipH
                 radius: height / 2
                 color: refreshIconMa.pressed ? Qt.darker(cPrimary, 1.3)
                        : (refreshIconMa.containsMouse ? Qt.darker(cPrimary, 1.15) : cPrimary)
@@ -505,8 +610,8 @@ Item {
             // 同步全部账号：中性胶囊
             Rectangle {
                 visible: !parent.compact
-                implicitWidth: syncText.implicitWidth + 32
-                implicitHeight: root.headerRowH
+                implicitWidth: syncText.implicitWidth + 20
+                implicitHeight: root.chipH
                 radius: height / 2
                 color: syncMa.containsMouse ? root.cChipHover : root.cChip
                 Text {
@@ -514,7 +619,7 @@ Item {
                     anchors.centerIn: parent
                     text: "同步全部账号"
                     color: cSub
-                    font.pixelSize: 13
+                    font.pixelSize: 12
                 }
                 MouseArea {
                     id: syncMa
@@ -528,8 +633,8 @@ Item {
             // 同步（窄屏图标版）
             Rectangle {
                 visible: parent.compact
-                implicitWidth: root.headerRowH
-                implicitHeight: root.headerRowH
+                implicitWidth: root.chipH
+                implicitHeight: root.chipH
                 radius: height / 2
                 color: syncIconMa.containsMouse ? root.cChipHover : root.cChip
                 GlyphIcon {
@@ -555,8 +660,8 @@ Item {
             // 否则点了只换个图标、内容不动，看起来就是坏按钮
             Rectangle {
                 visible: root.gridToggleAvailable
-                implicitWidth: root.headerRowH
-                implicitHeight: root.headerRowH
+                implicitWidth: root.chipH
+                implicitHeight: root.chipH
                 radius: height / 2
                 color: gridMa.containsMouse ? root.cChipHover : root.cChip
                 GlyphIcon {
@@ -657,10 +762,12 @@ Item {
                         if (text.length === 0 && root.searchKeyword.length > 0)
                             root.clearSearch()
                     }
-                    // 一聚焦就进入搜索态：此时软键盘刚弹起，先把迷你播放条隐藏，
-                    // 避免它和键盘挤压搜索结果（原先要敲出内容才隐藏，聚焦空档播放栏仍占位）
+                    // 一聚焦就冻结布局基准：此后键盘弹起、迷你播放条显隐都不再
+                    // 改变页头行高/边距/卡片列数，整页不会跟着抖。
                     onActiveFocusChanged: {
+                        const willSearch = activeFocus || root.searchMode
                         if (activeFocus) {
+                            root.freezeLayout()
                             root.keywordEditing = true
                             historyHideTimer.stop()
                             root.historyOpen = true
@@ -668,7 +775,9 @@ Item {
                             // 点历史项时先失焦，延时收起让 onClicked 先落地
                             historyHideTimer.start()
                         }
-                        app.searchActive = activeFocus || root.searchMode
+                        app.searchActive = willSearch
+                        if (!willSearch && !root.searchMode)
+                            root.unfreezeLayout()
                     }
                     onAccepted: root.runSearch()
                 }
@@ -825,7 +934,7 @@ Item {
     // 行高必须 ≥ 按钮的触控尺寸：这里 clip: true，行高不够会把按钮裁掉
     Item {
         Layout.fillWidth: true
-        Layout.preferredHeight: root.headerRowH
+        Layout.preferredHeight: root.chipH
         clip: true
 
             // 平台筛选收成一枚图标按钮：点开弹出「全部平台 + 各平台」，
@@ -833,8 +942,8 @@ Item {
             Rectangle {
                 id: platformBtn
                 z: 2
-                width: root.headerRowH
-                height: root.headerRowH
+                width: root.chipH
+                height: root.chipH
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 radius: height / 2
@@ -947,8 +1056,8 @@ Item {
                         model: root.tabTitles
                         delegate: Rectangle {
                             property bool active: root.tabIndex === index
-                            width: tabText.implicitWidth + 24
-                            height: root.headerRowH
+                            width: tabText.implicitWidth + 18
+                            height: root.chipH
                             radius: height / 2
                             color: active ? cPrimary
                                   : tabMa.containsMouse ? root.cChipHover : root.cChip
@@ -969,7 +1078,7 @@ Item {
                                 anchors.centerIn: parent
                                 text: modelData
                                 color: active ? "#FFFFFF" : cSub
-                                font.pixelSize: 13
+                                font.pixelSize: 12
                                 font.bold: active
                             }
                             MouseArea {
@@ -1163,9 +1272,8 @@ Item {
                                 anchors.fill: parent
                                 anchors.margins: 1
                                 title: model.title
-                                subtitle: (model.count > 0 ? model.count + " 首 · " : "")
-                                          + model.sourceName
-                                          + (model.owner.length > 0 ? " · " + model.owner : "")
+                                subtitle: root.ownerLabel(model.owner)
+                                meta: root.countLabel(model.count)
                                 cover: model.cover
                                 badge: model.sourceName
                                 accent: app.sourceColor(model.source)
@@ -1577,7 +1685,7 @@ Item {
                                 visible: !root.qishuiShowSongs
                                 model: app.discovery
                                 cellWidth: root.gridCellWidth
-                                cellHeight: root.gridCellHeight
+                                cellHeight: root.gridCellHeightCompact
                                 cacheBuffer: cellHeight * 2
                                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                                 delegate: AlbumCard {
@@ -1585,8 +1693,10 @@ Item {
                                     width: qishuiModeGrid.cellWidth
                                     height: qishuiModeGrid.cellHeight
                                     title: model.title
-                                    subtitle: (model.count > 0 ? model.count + " 首 · " : "")
-                                              + model.sourceName
+                                    meta: root.countLabel(model.count)
+                                    // 榜单卡只留一行：平台看角标、曲目数看标题行，
+                                    // 接口给的 owner 经常就是平台名或榜单名，纯重复
+                                    subtitle: ""
                                     cover: model.cover
                                     badge: model.sourceName
                                     accent: app.sourceColor(model.source)
@@ -1652,7 +1762,7 @@ Item {
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                         model: app.discovery
                         cellWidth: root.gridCellWidth
-                        cellHeight: root.gridCellHeight
+                        cellHeight: root.gridCellHeightCompact
                         visible: root.gridView && root.discoveryTitle === "" && !qishuiPanel.visible
 
                         delegate: AlbumCard {
@@ -1660,8 +1770,9 @@ Item {
                             width: discoveryGrid.cellWidth
                             height: discoveryGrid.cellHeight
                             title: model.title
-                            subtitle: (model.count > 0 ? model.count + " 首 · " : "")
-                                      + model.sourceName
+                            meta: root.countLabel(model.count)
+                            // 同上：榜单卡保持单行，不再显示 owner
+                            subtitle: ""
                             cover: model.cover
                             badge: model.sourceName
                             accent: app.sourceColor(model.source)
@@ -2455,9 +2566,8 @@ Item {
                                         anchors.fill: parent
                                         anchors.margins: 1
                                         title: model.title
-                                        subtitle: (model.count > 0 ? model.count + " 首 · " : "")
-                                                  + model.sourceName
-                                                  + (model.owner.length > 0 ? " · " + model.owner : "")
+                                        subtitle: root.ownerLabel(model.owner)
+                                        meta: root.countLabel(model.count)
                                         cover: model.cover
                                         badge: model.sourceName
                                         accent: app.sourceColor(model.source)
@@ -2671,19 +2781,34 @@ Item {
     MouseArea {
         anchors.fill: parent
         z: 1000
-        visible: root.historyOpen
-        enabled: root.historyOpen
+        visible: root.historyOpen || keyword.activeFocus
+        enabled: visible
         preventStealing: true
-        onClicked: function (mouse) {
+        onPressed: function (mouse) {
             const p = searchBox.mapToItem(root, 0, 0)
             if (mouse.x >= p.x && mouse.x <= p.x + searchBox.width
                     && mouse.y >= p.y && mouse.y <= p.y + searchBox.height) {
-                // 点在输入框内要让事件继续传给 TextField，否则光标定位/选词全被吞掉
+                // 点在输入框内要放开事件，TextField 才能收到点击、定位光标 / 选词。
+                // 必须写在 onPressed：QML 的鼠标事件传播在 pressed 阶段就决定了，
+                // 写在 onClicked 里再设 accepted=false 是无效的（旧代码就踩了这个坑）。
                 mouse.accepted = false
+                // 键盘被返回键 / 系统手势收起后，TextField 仍然拿着 activeFocus，
+                // 再点一次不会触发 activeFocusChanged，Qt 也就不会重新请求输入法，
+                // 表现为「点搜索框没反应、键盘不再弹出」（全面屏手势导航尤其常见）。
+                // 这里补一次 show()，不改变焦点状态，只把输入法重新叫出来。
+                if (root.keyword.activeFocus && !Qt.inputMethod.visible)
+                    Qt.inputMethod.show()
                 return
             }
+            // 点别处：收软键盘 + 直接清 activeFocusItem。
+            // 不能只写 keyword.focus = false —— 在 StackLayout 的 focus scope 里，
+            // 那只改 TextField 的 focus 标志，activeFocus / 光标仍留在输入框上
+            // （本页 onImeVisibleChanged 的注释就记过这个现象）。切页时外壳清焦点
+            // 用的是同一套组合，这里照抄，保证「点别处光标立刻消失」。
+            Qt.inputMethod.hide()
+            const af = root.Window.window ? root.Window.window.activeFocusItem : null
+            if (af) af.focus = false
             root.historyOpen = false
-            keyword.focus = false
         }
     }
 }           // root

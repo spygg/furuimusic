@@ -2,7 +2,8 @@
 // 福瑞音乐 - 轻量运行日志
 //
 // 默认只进内存环形缓冲（设置页 / 开放 API 网页可查看、拷贝）；
-// 只有设置里打开「写入日志文件」后才落盘到 <数据目录>/logs/furui-YYYYMMDD.log。
+// 只有设置里打开「写入日志文件」后才落盘到 <数据目录>/logs/furui.log，
+// 单文件上限 80 MB，超限只保留最近的一段（不按天分文件、不生成 .1 副本）。
 // 之所以默认不写文件：手机 / 车机的存储写入代价高，绝大多数用户不需要。
 #include <QMutex>
 #include <QObject>
@@ -36,6 +37,9 @@ private:
     explicit Logger(QObject *parent = nullptr);
     ~Logger() override;
     void append(const QString &level, const QString &message);
+    // 超过上限时把 furui.log 重写成「最近 kKeepFileBytes」并重新打开句柄；
+    // 调用者必须已持有 m_mutex
+    void rollOver();
     // 关闭并释放写入句柄；调用者必须已持有 m_mutex
     void closeFile();
 

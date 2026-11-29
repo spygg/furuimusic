@@ -7,6 +7,9 @@ Item {
     id: root
 
     property string title: ""
+    // 标题行右侧的小字（曲目数）：和标题同一行，不额外占一行高度
+    property string meta: ""
+    // 第二行说明（歌单作者等）；为空时整行不占位
     property string subtitle: ""
     property string cover: ""
     property string badge: ""
@@ -159,17 +162,31 @@ Item {
 
             }
 
-            Text {
+            RowLayout {
                 Layout.fillWidth: true
-                text: root.title
-                color: root.textColor
-                font.pixelSize: 13
-                font.bold: true
-                elide: Text.ElideRight
+                spacing: 6
+                Text {
+                    Layout.fillWidth: true
+                    text: root.title
+                    color: root.textColor
+                    font.pixelSize: 13
+                    font.bold: true
+                    elide: Text.ElideRight
+                }
+                Text {
+                    visible: root.meta.length > 0
+                    text: root.meta
+                    color: root.subColor
+                    font.pixelSize: theme.fontSm
+                    // 曲目数是短标签，永远完整显示，被挤掉的应该是标题
+                    Layout.alignment: Qt.AlignVCenter
+                }
             }
 
             Text {
                 Layout.fillWidth: true
+                // 副标题与标题相同（平台把歌单作者填成歌单名）时就是纯重复，直接不占行
+                visible: text.length > 0 && root.subtitle !== root.title
                 text: root.subtitle
                 color: root.subColor
                 font.pixelSize: theme.fontSm

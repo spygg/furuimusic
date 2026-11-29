@@ -18,7 +18,11 @@ namespace Furui {
 
 namespace {
 constexpr int kMaxRingLines = 400;
-constexpr qint64 kMaxFileBytes = 8 * 1024 * 1024;
+// 只有一个日志文件 furui.log，上限 80 MB：超过就只保留最近的一段，
+// 不做 .1 / .2 多代滚存（用户要的是「最多占 80M」，不是「每代 80M」）
+constexpr qint64 kMaxFileBytes = 80LL * 1024 * 1024;
+// 超限后保留的尾部长度：够覆盖一次复现即可，重写代价也小
+constexpr qint64 kKeepFileBytes = 16LL * 1024 * 1024;
 
 const char *levelOf(QtMsgType type)
 {
@@ -32,11 +36,9 @@ const char *levelOf(QtMsgType type)
     return "I";
 }
 
-QString todayPath()
+QString logPath()
 {
-    const QString dir = Settings::dataDir() + QStringLiteral("/logs");
-    return dir + QStringLiteral("/furui-%1.log")
-                     .arg(QDate::currentDate().toString(QStringLiteral("yyyyMMdd")));
+    return Settings::dataDir() + QStringLiteral("/logs/furui.log");
 }
 } // namespace
 
@@ -99,7 +101,7 @@ void Logger::setFileEnabled(bool on)
         QMutexLocker lock(&m_mutex);
         changed = (on != m_fileEnabled);
         m_fileEnabled = on;
-        m_path = todayPath();
+        m_path = logPath();
         if (!on) closeFile();   // 关闭开关时立刻释放句柄，之后不再占用文件
     }
     // append() 也要拿同一把锁，这里必须先放开再补记开日志这条记录
@@ -120,7 +122,7 @@ bool Logger::fileEnabled() const
 QString Logger::filePath() const
 {
     QMutexLocker lock(&m_mutex);
-    return m_path.isEmpty() ? todayPath() : m_path;
+    return m_path.isEmpty() ? logPath() : m_path;
 }
 
 QString Logger::recentText(int maxLines)
@@ -129,6 +131,36 @@ QString Logger::recentText(int maxLines)
     if (m_ring.isEmpty()) return QString();
     const int n = qBound(1, maxLines, int(m_ring.size()));
     return m_ring.mid(m_ring.size() - n).join(QLatin1Char('\n'));
+}
+
+void Logger::rollOver()
+{
+    closeFile();
+    QFile in(m_path);
+    if (!in.open(QIODevice::ReadOnly))
+        return;
+    if (in.size() > kKeepFileBytes) {
+        // 只留尾部：从下一行的换行符开始，避免留下半条记录
+        in.seek(in.size() - kKeepFileBytes);
+        QByteArray tail = in.readAll();
+        const int nl = tail.indexOf('\n');
+        if (nl >= 0 && nl + 1 < tail.size())
+            tail = tail.mid(nl + 1);
+        in.close();
+        QFile out(m_path);
+        if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            out.write(tail);
+            out.flush();
+            out.close();
+        }
+    } else {
+        in.close();
+    }
+    m_file = new QFile(m_path);
+    if (!m_file->open(QIODevice::WriteOnly | QIODevice::Append)) {
+        delete m_file;
+        m_file = nullptr;
+    }
 }
 
 void Logger::append(const QString &level, const QString &message)
@@ -144,14 +176,11 @@ void Logger::append(const QString &level, const QString &message)
     while (m_ring.size() > kMaxRingLines) m_ring.removeFirst();
     if (!m_fileEnabled) return;
 
-    // 跨天时文件名要跟着换：长时间运行的桌面端可能连着挂好几天
-    const QString want = todayPath();
-    if (want != m_path) {
-        closeFile();
-        m_path = want;
-    }
+    // 只有一个 furui.log，不再按天分文件：跨天无需换名，长跑也不会攒出一堆日志
+    if (m_path.isEmpty())
+        m_path = logPath();
     QDir().mkpath(QFileInfo(m_path).absolutePath());
-    // 句柄常驻：只有首次写入、跨天、轮转后才重新打开
+    // 句柄常驻：只有首次写入、超限重写后才重新打开
     if (!m_file || !m_file->isOpen()) {
         closeFile();
         m_file = new QFile(m_path);
@@ -161,18 +190,10 @@ void Logger::append(const QString &level, const QString &message)
             return;
         }
     }
-    // 超过 8 MB 就留一份上一代，避免长期开启把手机存储写满
+    // 超过 80 MB 就只保留尾部一段，先保住上限再写新行
     if (m_file->size() > kMaxFileBytes) {
-        closeFile();
-        const QString old = m_path + QStringLiteral(".1");
-        QFile::remove(old);
-        QFile::rename(m_path, old);
-        m_file = new QFile(m_path);
-        if (!m_file->open(QIODevice::WriteOnly | QIODevice::Append)) {
-            delete m_file;
-            m_file = nullptr;
-            return;
-        }
+        rollOver();
+        if (!m_file) return;
     }
     m_file->write(line.toUtf8());
     m_file->write("\n");

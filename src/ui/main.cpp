@@ -23,6 +23,7 @@
 #include "../core/HttpClient.h"
 #include "../core/Library.h"
 #include "../core/Logger.h"
+#include "../core/Diagnostics.h"
 #include "../core/ScriptEngine.h"
 #include "../core/Settings.h"
 #include "../core/SourceManager.h"
@@ -127,6 +128,28 @@ static bool claimSingleInstance(QCoreApplication &app)
 
 int main(int argc, char *argv[])
 {
+#if defined(Q_OS_ANDROID)
+    // x86/x86_64 模拟器（逍遥/MuMu 等）用 Intel houdini / nativebridge 转译执行
+    // arm64 二进制。QV4 的 JavaScript JIT 把函数编译成 arm64 机器码写进匿名可执行页，
+    // 再交给 houdini 转译执行 —— 这条路径会在转译层上 SIGSEGV：实测 tombstone 的
+    // fault addr 0xdead0000（QV4 JIT 陷阱），崩溃栈里 352 处 (deleted) 匿名 JIT 页 +
+    // 186 处 libhoudini.so；真机 arm64 原生执行没有这个问题。
+    // Qt 官方提供 QV4_FORCE_INTERPRETER 让所有 JS 走解释器（功能一致，仅 JS 执行变慢），
+    // 只在检测到转译层时启用，真机保持 JIT 性能。必须在 QQmlEngine 创建前设置，
+    // 故放在 main 最开头。检测 libhoudini.so 是否在自身进程映射中，最可靠。
+    {
+        QFile procMaps(QStringLiteral("/proc/self/maps"));
+        if (procMaps.open(QIODevice::ReadOnly)) {
+            const QByteArray maps = procMaps.readAll();
+            if (maps.contains("houdini") || maps.contains("/arm64/nb/")) {
+                qputenv("QV4_FORCE_INTERPRETER", "1");
+                // Qt5 的 JIT 开关名不同，一并设置以兼容旧的 Android 构建
+                qputenv("QT_QML_JIT", "0");
+                qWarning("[furui] native bridge (houdini) detected: QML JIT disabled, interpreter forced");
+            }
+        }
+    }
+#endif
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     QGuiApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     // Qt 5.15 默认把缩放因子四舍五入到整数档：125% 会被算成 1.0，界面因此
@@ -179,10 +202,16 @@ int main(int argc, char *argv[])
     Furui::HttpClient::instance();
 
     // 运行日志：处理器要在门面单例创建前装好，启动期的告警才收得进来。
-    // 是否落盘由设置决定（默认只进内存缓冲，设置页与开放 API 网页都能查看/拷贝）。
+    // 是否落盘由设置决定；Android 默认开启 —— 车机 / 一体机没有 adb，用户遇到
+    // 布局或播放异常时只能靠「设置页 → 诊断日志」把现场发回来，日志必须已经在那儿。
     Furui::Logger::install();
+#ifdef Q_OS_ANDROID
+    const bool logToFileDefault = true;
+#else
+    const bool logToFileDefault = false;
+#endif
     Furui::Logger::instance()->setFileEnabled(
-        Furui::Settings::boolean(QStringLiteral("logToFile"), false));
+        Furui::Settings::boolean(QStringLiteral("logToFile"), logToFileDefault));
     Furui::Logger::write(QStringLiteral("I"),
                          QStringLiteral("启动 %1 v%2（Qt %3）")
                              .arg(QGuiApplication::applicationName(),
@@ -240,6 +269,10 @@ int main(int argc, char *argv[])
     // 在线检测更新：设置页检查/下载/安装，QML 经 updater 属性访问
     engine.rootContext()->setContextProperty(QStringLiteral("updater"),
                                              Furui::UpdateChecker::instance());
+    // 现场诊断：车机/一体机没有 adb，QML 把窗口、安全区、外壳、页面几何推给 diag，
+    // 统一进日志；设置页可一键复制/分享整份报告（相当于远程取一次 adb 现场）。
+    Furui::Diagnostics diag;
+    engine.rootContext()->setContextProperty(QStringLiteral("diag"), &diag);
     // QML 组件加载失败时 Qt 只在部分路径打印警告；排障时打开 FURUI_QML_WARN=1 可确保全量输出，
     // 否则 Loader 静默变成空壳（status=Error）很难定位。
     if (!qEnvironmentVariableIsEmpty("FURUI_QML_WARN")) {

@@ -53,6 +53,7 @@ CORE_HEADERS += \
     core/OpenApiServer.h \
     core/OpenApiWeb.h \
     core/Logger.h \
+    core/Diagnostics.h \
     core/Aes128.h \
     core/UserApi.h \
     core/NeteaseCrypto.h \
@@ -85,6 +86,7 @@ CORE_SOURCES += \
     core/BrowserController.cpp \
     core/OpenApiServer.cpp \
     core/Logger.cpp \
+    core/Diagnostics.cpp \
     core/Aes128.cpp \
     core/UserApi.cpp \
     core/NeteaseCrypto.cpp \

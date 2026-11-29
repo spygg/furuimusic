@@ -104,6 +104,30 @@ Item {
     readonly property var navIcons: ["music", "play", "user", "settings"]
     readonly property var navLabels: ["曲库", "播放", "账号", "设置"]
 
+    // 现场诊断：桌面壳的真实几何。顶部留白 / 底部裁切这类问题，看这几条就够定位
+    // 是外壳内缩、页面内边距还是网格高度算错。由 Main.qml 的 diagSnapshot 调用。
+    function diagMetrics() {
+        const stack = pageStack.mapToItem(root, 0, 0)
+        const out = {
+            "desk.rail.w": Math.round(rail.width),
+            "desk.rail.compactNav": rail.compactNav,
+            "desk.rail.denseNav": rail.denseNav,
+            "desk.stack.x": Math.round(stack.x),
+            "desk.stack.y": Math.round(stack.y),
+            "desk.stack.w": Math.round(pageStack.width),
+            "desk.stack.h": Math.round(pageStack.height),
+            "desk.playBar.h": Math.round(playBar.visible ? playBar.height : 0)
+        }
+        // 曲库页的页头/网格几何一并带上：顶部留白、卡片裁切都发生在这一层
+        // 曲库页在 StackLayout 里被隐藏时 height=0，量出来的都是假值；
+        // 只有它真的在前台才带上这组度量。
+        const lib = (pageStack.currentIndex === 0 && libraryPage)
+                    ? libraryPage.diagMetrics() : null
+        for (const k in lib)
+            out[k] = lib[k]
+        return out
+    }
+
     Rectangle {
         anchors.fill: parent
         color: cBg
@@ -276,7 +300,7 @@ Item {
                 currentIndex: Math.min(root.pageIndex, 3)
                 onCurrentIndexChanged: pageFade.restart()
 
-                LibraryPage { }
+                LibraryPage { id: libraryPage }
                 // 播放页自己做沉浸背景与全部控件（底部播放栏在这一页隐藏），
                 // 版式与交互参照 AlgerMusicPlayer 的播放抽屉。
                 // 子项顺序必须与左侧导航一一对应：0 曲库 / 1 播放 / 2 账号 / 3 设置
@@ -339,13 +363,14 @@ Item {
         }
 
         PlayBar {
+            id: playBar
             Layout.fillWidth: true
             // 播放页与 MV 页自带同一套控件，常驻栏让位（否则同屏两套进度/音量）；
-            // 还没开始播放时也整条隐藏，不再占着一行空白栏
+            // 还没开始播放时也整条隐藏，不再占着一行空白栏。
+            // 搜索时同样保持显示：一隐藏就会让 pageStack 变高、曲库页整块重排，
+            // 点搜索框的瞬间页面会抖一下（平板悬浮键盘下尤其明显）。
             visible: root.pageIndex !== 1 && root.pageIndex !== 4
                      && app.currentTitle.length > 0
-                     // 曲库页搜索时隐藏，给搜索结果让出空间
-                     && !(root.pageIndex === 0 && app.searchActive)
             onOpenPlayer: root.pageIndex = 1
             onOpenSettings: root.pageIndex = 3
             onToggleQueue: root.queueOpen = !root.queueOpen

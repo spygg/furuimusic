@@ -18,6 +18,26 @@ ApplicationWindow {
            ? (Qt.Window | Qt.FramelessWindowHint)
            : Qt.Window
 
+    // Qt 6.9+ ApplicationWindow 会自动把 window.safeArea 绑到 contentItem 的 padding。
+    // 我们全程手工管理安全区（下面 Loader 的 topMargin + 车机兜底），必须显式覆盖这些
+    // 自动绑定，否则键盘弹出时 Android 把 IME 高度算进 safeArea.top（40→96），自动
+    // padding 会把整页推下 56dp —— 这是「一点搜索框就下移」的根因。osSafeTop 已被
+    // PlatformAdapter 在 IME 可见期间冻结，绑定它即可全程不跟随键盘。
+    // 官方做法参见 Qt 示例 qtquickcontrols-appwindow-safeareas.qml。
+    //
+    // 这四个属性是 Qt 6 的 ApplicationWindow 才有的（Qt5 的 ApplicationWindow 没有
+    // padding，写成声明式会直接「Cannot assign to non-existent property」导致整个
+    // 界面加载失败），所以在下面的 onCompleted 里运行时探测 + 建绑定：
+    // Qt5 上 typeof 为 undefined，跳过即可，行为等同于不设置。
+    function bindSafeAreaPadding() {
+        if (typeof win.bottomPadding === "undefined")
+            return
+        win.topPadding = Qt.binding(function() { return platform.osSafeTop })
+        win.leftPadding = 0
+        win.rightPadding = 0
+        win.bottomPadding = 0
+    }
+
     // 窗口底色与主题同步，避免切换深色时闪白；加渐变防止明暗切换瞬间硬跳
     color: theme.bg
     Behavior on color { ColorAnimation { duration: theme.durationBase } }
@@ -210,11 +230,41 @@ ApplicationWindow {
         // 桌面 osSafeTop=0，两值相同无影响。
         // 顶部再回收 4dp：OS 给的 inset 含挖孔缓冲，实际观感偏大（用户反馈
         // 「各页顶部 padding 再小几个像素」）；40-4=36 仍高于状态栏 24，不遮挡。
+        // 挖孔全面屏手机（移动壳 + 系统上报安全区）再收 4dp → 40-8=32，
+        // 用户要求「顶部再靠上点」。车机/平板走桌面壳，保持 -4 不受影响。
         // 内缩型机型/桌面 insetTop=0，Math.max 钳住不受影响。
+        readonly property bool cutoutPhone: platform.isMobile && forceMobileShell
+                                            && platform.osSafeTop > 0
+        // 系统是否报告过任何顶部安全区。车机（比亚迪等）把状态栏画在自己那层，
+        // 三类 inset 全是 0 —— 这类设备只能靠 48dp 兜底，绝不能走「横屏收紧」。
+        readonly property bool anyTopInset: platform.insetTop > 0
+                                            || platform.osSafeTop > 0
+                                            || platform.statusBarTop > 0
+        // 横屏移动壳（模拟器/横屏手机）：窗口铺满整屏、状态栏透明覆盖，
+        // Qt 已通过 contentItem 让出状态栏位置。此时 Loader 再按 insetTop 补一层，
+        // 状态栏那 28dp 就被扣两次 —— 搜索框离顶部 30dp、卡片区被挤、底部贴边
+        // （用户反馈「上面大下面距离又太小」）。横屏只留少量呼吸，把高度还给内容。
+        // 三个保护：① 竖屏（宽<高）不命中，挖孔全面屏竖屏避让照旧；
+        // ② 横屏挖孔在左侧（osSafeLeft>0，如真机 3B663）不命中，摄像头不被压到；
+        // ③ 车机一类「不上报任何顶部 inset」的设备不命中 —— 收紧会让搜索框
+        //    贴死屏幕顶、被车机自绘的状态栏盖住一半（用户反馈的车机 bug）。
+        readonly property bool landscapeShell: forceMobileShell && win.width > win.height
+                                               && platform.osSafeLeft <= 0
+                                               && anyTopInset
+        // 车机兜底：状态栏由车机自行绘制并盖在窗口上，不向 Qt 上报任何顶部 inset，
+        // QML 无从得知被压掉多少，曲库页搜索框会被盖住一半。补 48dp 让出空间。
+        // 只在 Android + 三类顶部 inset 全 0 时生效：手机/平板/模拟器都有
+        // statusBarTop 或 osSafeTop，不会误命中。
+        readonly property bool carNoTopInset: Qt.platform.os === "android"
+                                              && platform.isMobile
+                                              && !anyTopInset
         anchors.leftMargin: platform.insetLeft - platform.osSafeLeft
         anchors.rightMargin: platform.insetRight
         anchors.topMargin: shell.item && shell.item.pageIndex === 4
-                           ? 0 : Math.max(0, platform.insetTop - 4)
+                           ? 0 : (landscapeShell
+                                  ? 2   // 横屏：状态栏已由 contentItem 让出，只留呼吸
+                                  : Math.max(0, platform.insetTop - (cutoutPhone ? 8 : 4)))
+                                 + (carNoTopInset ? 48 : 0)
         anchors.bottomMargin: platform.insetBottom
     source: win.shellSource
 
@@ -274,6 +324,8 @@ ApplicationWindow {
                 }
             }
             win.syncShellState()
+            // 外壳刚建好：记一次现场，之后任何布局变化都可以和这一条对照
+            win.diagSoon("外壳加载 " + win.shellSource)
         }
     }
 
@@ -293,6 +345,71 @@ ApplicationWindow {
         target: platform
         function onFormFactorChanged() { win.evaluateFormFactor() }
         function onTouchPrimaryChanged() { win.evaluateFormFactor() }
+        // 安全区变化（转屏 / 分屏 / 导航栏显隐）是布局问题的高发点，记一笔现场
+        function onInsetsChanged() { win.diagSoon("安全区变化") }
+    }
+
+    // ── 现场诊断 ──────────────────────────────────────────────────────────
+    // 车机 / 一体机没有 adb：把「窗口 + 系统安全区 + 外壳选择 + 页面几何」打成
+    // 键值快照写进日志（diag 单例负责落盘与历史缓冲），设置页可一键复制 / 分享。
+    // 只在布局真正变化时记，避免日志被定时器刷满。
+    property string diagPendingTag: "布局变化"
+
+    Timer {
+        id: diagTimer
+        interval: 700
+        repeat: false
+        onTriggered: win.diagSnapshot(win.diagPendingTag)
+    }
+
+    function diagSoon(tag) {
+        win.diagPendingTag = tag
+        diagTimer.restart()
+    }
+
+    function diagSnapshot(tag) {
+        if (typeof diag === "undefined")
+            return
+        const s = shell
+        const m = {
+            "page.index": pageIndex,
+            "win.w": Math.round(width),
+            "win.h": Math.round(height),
+            "win.topPadding": Math.round(topPadding),
+            "win.bottomPadding": Math.round(bottomPadding),
+            "win.dpr": screen ? screen.devicePixelRatio : 0,
+            "screen.w": screen ? Math.round(screen.width * (screen.devicePixelRatio || 1)) : 0,
+            "screen.h": screen ? Math.round(screen.height * (screen.devicePixelRatio || 1)) : 0,
+            "shell.source": shellSource,
+            "shell.status": s.status,
+            "shell.swaps": s.swaps,
+            "shell.topMargin": Math.round(s.anchors.topMargin),
+            "shell.bottomMargin": Math.round(s.anchors.bottomMargin),
+            "shell.leftMargin": Math.round(s.anchors.leftMargin),
+            "shell.anyTopInset": s.anyTopInset,
+            "shell.landscapeShell": s.landscapeShell,
+            "shell.carNoTopInset": s.carNoTopInset,
+            "shell.cutoutPhone": s.cutoutPhone,
+            "pf.isMobile": platform.isMobile,
+            "pf.isTablet": platform.isTablet,
+            "pf.inset": [platform.insetLeft, platform.insetTop,
+                         platform.insetRight, platform.insetBottom].join("/"),
+            "pf.osSafe": platform.osSafeTop + "/" + platform.osSafeLeft,
+            "pf.statusBarTop": platform.statusBarTop,
+            "pf.platform": platform.platformName + " qt" + platform.qtMajor,
+            "ui.forceMobileShell": forceMobileShell,
+            "ui.compact": compact,
+            "app.searchActive": app.searchActive,
+            "app.title": app.currentTitle
+        }
+        // 外壳自己知道页面区 / 播放条 / 导航栏的真实几何，交给它补
+        const item = s.item
+        if (item && item.diagMetrics) {
+            const extra = item.diagMetrics()
+            for (const k in extra)
+                m[k] = extra[k]
+        }
+        diag.capture(tag, m)
     }
 
     function syncShellState()
@@ -348,22 +465,27 @@ ApplicationWindow {
     }
 
     // 横竖屏与分屏切换：尺寸、可见状态、屏幕、DPR 任一变化都重新评估
-    onWidthChanged: formFactorTimer.restart()
-    onHeightChanged: formFactorTimer.restart()
+    onWidthChanged: { formFactorTimer.restart(); win.diagSoon("尺寸变化") }
+    onHeightChanged: { formFactorTimer.restart(); win.diagSoon("尺寸变化") }
     onVisibilityChanged: {
         platform.refreshInsets(win)
         theme.setViewport(win.width, win.height, true)
         formFactorTimer.restart()
+        win.diagSoon("可见性变化")
     }
-    onScreenChanged: formFactorTimer.restart()
+    onScreenChanged: { formFactorTimer.restart(); win.diagSoon("换屏") }
+    onPageIndexChanged: win.diagSoon("切页 " + win.pageIndex)
 
     Component.onCompleted: {
+        // Qt6 才有自动 safeArea padding，先接管掉（Qt5 内部直接返回）
+        win.bindSafeAreaPadding()
         // 首次运行许可协议：未签署就全屏弹出（在 showPlayerOnStart 之前，
         // 协议未接受时不该直接进播放页）
         pact.init()
         // 车机冷启动时窗口尺寸可能要到 show 之后才落到真实值，先按当前尺寸定一次形态
         win.evaluateFormFactor()
         formFactorTimer.restart()
+        win.diagSoon("启动")
         // 有播放历史/续播状态：冷启动直接进播放页（用户上次在听歌）。
         // 同步外壳：Loader.onLoaded 可能早于这里发生，必须主动推一次 pageIndex。
         if (app.showPlayerOnStart && win.pageIndex === 0) {

@@ -455,11 +455,112 @@ Item {
             Text {
                 Layout.fillWidth: true
                 text: app.logToFile
-                      ? ("日志写入 " + app.logFilePath + "（单文件超过 8 MB 自动轮转一份）")
-                      : "关闭状态。开启后把启动、播放失败、音源异常等运行日志写入文件，排查问题时才有据可查；随时可在开放 API 网页里查看并复制最近 400 行"
+                      ? ("日志写入 " + app.logFilePath + "（单文件 furui.log，上限 80 MB，超限只保留最近一段）")
+                      : "关闭状态。建议保持开启：车机/一体机没有 adb，出问题时只能靠这份日志"
                 color: cSub
                 font.pixelSize: theme.fontSm
                 wrapMode: Text.Wrap
+            }
+
+            // ---- 诊断日志（车机排障专用）----
+            // 车机没有 adb，用户遇到布局/安全区/播放异常时，只能把现场带回来。
+            // 这里一次性给出「设备信息 + 最近一次布局快照 + 日志尾部」，复制或分享
+            // 到微信即可，等价于远程取了一次 adb 现场。
+            Text {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                text: "诊断日志（车机 / 平板排障）"
+                color: cText
+                font.pixelSize: 13
+            }
+            Text {
+                Layout.fillWidth: true
+                text: "报告含：应用与系统版本、屏幕与 dpr、系统安全区 inset、页面外壳、"
+                      + "搜索框/卡片区几何、最近一次布局变化的快照和日志尾部。"
+                      + "遇到显示位置不对，先点「复制」把内容发过来。"
+                color: cSub
+                font.pixelSize: theme.fontSm
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Rectangle {
+                    Layout.preferredHeight: theme.touchMin
+                    Layout.preferredWidth: 96
+                    radius: 6
+                    color: cPrimarySoft
+                    Text { anchors.centerIn: parent; text: "复制报告"; color: cPrimary; font.pixelSize: theme.fontSm }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (typeof diag === "undefined") return
+                            diag.copy()
+                            app.notify("诊断报告已复制，粘贴到微信发过来即可", "success")
+                        }
+                    }
+                }
+                Rectangle {
+                    Layout.preferredHeight: theme.touchMin
+                    Layout.preferredWidth: 96
+                    radius: 6
+                    color: cPrimarySoft
+                    Text { anchors.centerIn: parent; text: "分享…"; color: cPrimary; font.pixelSize: theme.fontSm }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (typeof diag === "undefined") return
+                            app.notify(diag.share(), "info")
+                        }
+                    }
+                }
+                Rectangle {
+                    Layout.preferredHeight: theme.touchMin
+                    Layout.preferredWidth: 96
+                    radius: 6
+                    color: cLine
+                    Text { anchors.centerIn: parent; text: "再抓一次"; color: cText; font.pixelSize: theme.fontSm }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (typeof diag === "undefined") return
+                            // 从窗口层抓：当前尺寸、安全区、外壳选择全在 Main.qml
+                            const w = root.Window.window
+                            if (w && w.diagSnapshot) {
+                                w.diagSnapshot("设置页手动")
+                                app.notify("已记录当前布局快照", "success")
+                            }
+                        }
+                    }
+                }
+                Item { Layout.fillWidth: true }
+            }
+            // 最近一次快照直接摊在页面上：车机上连复制都嫌麻烦时，拍照也能带走
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(160, Math.max(60, diagText.implicitHeight + 16))
+                radius: 6
+                color: root.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.03)
+                border.width: 1
+                border.color: cLine
+                Flickable {
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    clip: true
+                    contentWidth: width
+                    contentHeight: diagText.implicitHeight
+                    Text {
+                        id: diagText
+                        width: parent.width
+                        text: (typeof diag !== "undefined" && diag.lastReport.length > 0)
+                              ? diag.lastReport
+                              : "（还没有布局快照：切换一次页面或转一次屏就会记录）"
+                        color: cSub
+                        font.pixelSize: 11
+                        font.family: "monospace"
+                        wrapMode: Text.WrapAnywhere
+                    }
+                }
             }
 
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: cLine }

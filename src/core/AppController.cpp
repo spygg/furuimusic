@@ -523,7 +523,14 @@ AppController::AppController(QObject *parent)
     OpenApiServer *api = OpenApiServer::instance();
     connect(api, &OpenApiServer::toast, this, [this](const QString &msg) { emit toast(msg); });
     connect(api, &OpenApiServer::stateChanged, this, [this] { emit settingsChanged(); });
-    Logger::instance()->setFileEnabled(Settings::boolean(QStringLiteral("logToFile"), false));
+#ifdef Q_OS_ANDROID
+    // 车机 / 一体机没有 adb：Android 默认落盘，保证出问题时日志已经在设备上
+    const bool logToFileDefault = true;
+#else
+    const bool logToFileDefault = false;
+#endif
+    Logger::instance()->setFileEnabled(
+        Settings::boolean(QStringLiteral("logToFile"), logToFileDefault));
     if (Settings::boolean(QStringLiteral("openApi"), false))
         // 默认仅本机；显式设置 openApiLocalOnly=false 且有令牌时才允许局域网访问
         api->start(Settings::integer(QStringLiteral("openApiPort"), 23330),
