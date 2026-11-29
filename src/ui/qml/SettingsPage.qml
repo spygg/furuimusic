@@ -33,6 +33,9 @@ Item {
     // 在线音源（LX 脚本）列表默认收起：脚本可能有十几个，每项又有能力说明、状态和时间，
     // 全展开会把设置页撑得很长；点标题即可展开/收起。
     property bool sourcesExpanded: false
+    // 诊断日志尾部同样默认收起：那块是等宽字体的原始快照/日志尾巴，平时没人看，
+    // 摊在页面上能占掉半屏。只在打开「写入日志文件」后出现，点标题才展开。
+    property bool diagLogExpanded: false
 
 
     // themeCombo.currentIndex 已经绑到 theme.mode，外部（标题栏快捷按钮）改主题时会自动跟随，
@@ -465,23 +468,16 @@ Item {
 
             // ---- 诊断日志（车机排障专用）----
             // 车机没有 adb，用户遇到布局/安全区/播放异常时，只能把现场带回来。
-            // 这里一次性给出「设备信息 + 最近一次布局快照 + 日志尾部」，复制或分享
-            // 到微信即可，等价于远程取了一次 adb 现场。
+            // 这里只留标题 + 三个动作入口（复制 / 分享 / 再抓一次），不再写一段
+            // 「报告含：…」的说明——用户要的是按钮，不是读说明书。
+            // 原始快照与日志尾部不再摊在页面上：只有打开「写入日志文件」才出现，
+            // 且默认折叠（与上面的在线音源分组同一套展开交互）。
             Text {
                 Layout.fillWidth: true
                 Layout.topMargin: 4
                 text: "诊断日志（车机 / 平板排障）"
                 color: cText
                 font.pixelSize: 13
-            }
-            Text {
-                Layout.fillWidth: true
-                text: "报告含：应用与系统版本、屏幕与 dpr、系统安全区 inset、页面外壳、"
-                      + "搜索框/卡片区几何、最近一次布局变化的快照和日志尾部。"
-                      + "遇到显示位置不对，先点「复制」把内容发过来。"
-                color: cSub
-                font.pixelSize: theme.fontSm
-                wrapMode: Text.Wrap
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -536,10 +532,65 @@ Item {
                 }
                 Item { Layout.fillWidth: true }
             }
-            // 最近一次快照直接摊在页面上：车机上连复制都嫌麻烦时，拍照也能带走
+
+            // 日志尾部折叠条：没开「写入日志文件」就整块不出现——关了日志压根没有
+            // 内容可看，平白占半屏只会把下面的设置项挤走。
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                visible: app.logToFile
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: theme.touchMin
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6
+                        // 与「在线音源」同一个 Canvas 三角：不依赖字体（▸/▾ 在部分
+                        // Android 字体下渲染成方块，车机和真机都出现过）
+                        Canvas {
+                            id: diagChevron
+                            width: 10
+                            height: 10
+                            onPaint: {
+                                const ctx = getContext("2d")
+                                ctx.clearRect(0, 0, width, height)
+                                ctx.fillStyle = cPrimary
+                                ctx.beginPath()
+                                if (root.diagLogExpanded) {
+                                    ctx.moveTo(1, 3); ctx.lineTo(9, 3); ctx.lineTo(5, 8)
+                                } else {
+                                    ctx.moveTo(2, 1); ctx.lineTo(8, 5); ctx.lineTo(2, 9)
+                                }
+                                ctx.closePath()
+                                ctx.fill()
+                            }
+                            Component.onCompleted: requestPaint()
+                            Connections {
+                                target: root
+                                function onDiagLogExpandedChanged() { diagChevron.requestPaint() }
+                                function onCPrimaryChanged() { diagChevron.requestPaint() }
+                            }
+                        }
+                        Text {
+                            text: "最近一次布局快照与日志尾部"
+                                  + (root.diagLogExpanded ? "" : " · 点击展开")
+                            color: cText
+                            font.pixelSize: 13
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: root.diagLogExpanded = !root.diagLogExpanded
+                    }
+                }
+            }
+            // 展开后才摊开：车机上连复制都嫌麻烦时，拍照也能带走
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(160, Math.max(60, diagText.implicitHeight + 16))
+                visible: app.logToFile && root.diagLogExpanded
+                Layout.preferredHeight: visible
+                                        ? Math.min(160, Math.max(60, diagText.implicitHeight + 16))
+                                        : 0
                 radius: 6
                 color: root.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.03)
                 border.width: 1

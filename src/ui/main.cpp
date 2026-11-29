@@ -664,9 +664,12 @@ int main(int argc, char *argv[])
                 // FURUI_CAPTURE_PAGE 可在截图前直接切到指定页面（0 曲库 / 1 播放 /
                 // 2 账号 / 3 设置，4 是 MV 覆盖页），免得为了截播放页去模拟点击侧栏
                 // FURUI_CAPTURE_SOURCES=1：同时展开设置页「在线音源」分组（配合 PAGE=3）
+                // FURUI_CAPTURE_DIAG_EXPAND=1：同时展开设置页「最近一次布局快照与日志尾部」
+                // （要先把 logToFile 打开，否则那块本来就不可见）
                 const bool wantSources = qEnvironmentVariableIntValue("FURUI_CAPTURE_SOURCES") > 0;
+                const bool wantDiagOpen = qEnvironmentVariableIntValue("FURUI_CAPTURE_DIAG_EXPAND") > 0;
                 const QString page = qEnvironmentVariable("FURUI_CAPTURE_PAGE");
-                if ((!page.isEmpty() || wantSources) && window->contentItem()) {
+                if ((!page.isEmpty() || wantSources || wantDiagOpen) && window->contentItem()) {
                     // 页面索引在 MainDesktop / MainMobile 里，外壳是经 Loader 载入的，
                     // 所以要递归找带 pageIndex 属性的节点，只扫第一层是找不到的。
                     // 两个目标属性挂在不同的节点上（pageIndex 在外壳、sourcesExpanded
@@ -686,6 +689,8 @@ int main(int argc, char *argv[])
                         seekProp(window->contentItem(), "pageIndex", page.toInt());
                     if (wantSources)
                         seekProp(window->contentItem(), "sourcesExpanded", true);
+                    if (wantDiagOpen)
+                        seekProp(window->contentItem(), "diagLogExpanded", true);
                 }
                 // FURUI_CAPTURE_TAB 可在截图前把音乐库切到指定 Tab（4 = 发现榜单）
                 const QString tab = qEnvironmentVariable("FURUI_CAPTURE_TAB");
