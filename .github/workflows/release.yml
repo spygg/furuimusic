@@ -289,6 +289,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # 整段输出留档，并在任意命令失败时把最后的错误行转成 annotation
+          # （否则 AppImage 打包失败只留一个 exit code，看不到是哪一步）。
+          exec > >(tee -a deploy_linux.log) 2>&1
+          trap 'rc=$?; echo "::error::Deploy (Linux) 失败（exit $rc），最后的关键行："
+                grep -n -E "error|Error|ERROR|not found|No such file|cannot|failed" deploy_linux.log \
+                  | tail -10 | sed "s/^/::error::/" || true' ERR
           # Qt 6.8 新增的 Mimer SQL 驱动（libqsqlmimer.so）依赖 Qt 包里没有的
           # libmimerapi.so，linuxdeploy-plugin-qt 部署 sqldrivers 时会整包失败。
           # 必须在 configure 之后、linuxdeploy 之前删（configure 需要 CMake 目标文件存在）
@@ -511,8 +517,10 @@ jobs:
           set -e
           if [ "$rc" -ne 0 ]; then
             echo "::error::Android 构建失败（exit $rc），关键错误行："
-            grep -n -E 'error:|CMake Error|FAILURE|What went wrong|ninja: build stopped|c\+\+: fatal|No such file|Permission denied' android_build.log \
-              | tail -12 | sed 's/^/::error::/' || true
+            # 取最前面的编译错误（head 而不是 tail）：末尾只会剩下 gradle 的
+            # "What went wrong / Caused by"，真正的 error: 在更早的位置。
+            grep -n -E 'error:|fatal error|CMake Error|undefined reference|Caused by|What went wrong' android_build.log \
+              | head -14 | sed 's/^/::error::/' || true
             exit "$rc"
           fi
 
