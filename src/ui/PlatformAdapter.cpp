@@ -20,6 +20,14 @@
 #include <QtCore/qcoreapplication_platform.h>
 #include <android/log.h>
 #endif
+#if defined(Q_OS_ANDROID) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+// Qt5 的 JNI 入口是 QtAndroidExtras（QAndroidJniObject），不是 Qt6 的 QJniObject。
+// 只用来读状态栏高度：Qt5 的窗口几何已被系统让出，不需要差额算法，但 QML 需要
+// 一个「系统确实有状态栏」的证据，否则车机兜底会误伤（见文件下方说明）。
+#include <QAndroidJniObject>
+#include <QtAndroid>
+#include <QtAndroidExtras>
+#endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QInputDevice>
 #else
@@ -151,6 +159,46 @@ AndroidInsets queryAndroidInsets(qreal devicePixelRatio)
     out.bottom = b / dpr;
     out.valid = true;
     return out;
+}
+
+} // namespace
+#endif
+
+#if defined(Q_OS_ANDROID) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+namespace {
+
+// Qt 5 Android 的状态栏高度（dp），只用于「系统确实有顶部系统栏」这一判定。
+//
+// Qt5 的 QtActivity 是把窗口摆到状态栏下沿（日志 geom：窗口 853x505 / 屏幕 853x533，
+// 差的正是 28dp 状态栏），所以 QML 不需要任何 insetTop 差额补丁——真要补就是双份。
+// 但 QML 的 carNoTopInset 兜底判定是「Android + 三类顶部 inset 全 0 = 车机自绘状态栏」，
+// Qt5 上 insetTop/osSafeTop/statusBarTop 恒为 0，手机/模拟器被误判成车机，
+// 凭空补 48dp —— 就是「Qt5 版上边距明显偏大」的根因。
+//
+// 这里不求 WindowInsets（Qt5 没有 QNativeInterface 封装，且几何让出已由系统完成），
+// 只读 android.R.dimen.status_bar_height 把 statusBarTop 填上真实值即可。
+qreal queryStatusBarHeightDp(qreal devicePixelRatio)
+{
+    const QAndroidJniObject activity = QtAndroid::androidActivity();
+    if (!activity.isValid())
+        return 0;
+    const QAndroidJniObject res = activity.callObjectMethod(
+        "getResources", "()Landroid/content/res/Resources;");
+    if (!res.isValid())
+        return 0;
+    const QAndroidJniObject name = QAndroidJniObject::fromString(QStringLiteral("status_bar_height"));
+    const QAndroidJniObject type = QAndroidJniObject::fromString(QStringLiteral("dimen"));
+    const QAndroidJniObject pkg = QAndroidJniObject::fromString(QStringLiteral("android"));
+    const jint id = res.callMethod<jint>(
+        "getIdentifier", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+        name.object<jstring>(), type.object<jstring>(), pkg.object<jstring>());
+    if (id <= 0)
+        return 0;
+    const jint px = res.callMethod<jint>("getDimensionPixelSize", "(I)I", id);
+    if (px <= 0)
+        return 0;
+    const qreal dpr = devicePixelRatio > 0 ? devicePixelRatio : 1.0;
+    return px / dpr;
 }
 
 } // namespace
@@ -578,6 +626,17 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
     // tap 屏幕 y=472dp、Qt 收到 444dp，与渲染位移 +28dp 自洽），无需折抵输入；
     // 渲染侧的溢出已由上面的底部 inset 补齐。
 #endif
+#if defined(Q_OS_ANDROID) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    // Qt 5 Android：QtActivity 把窗口摆在状态栏下沿（实测窗口比屏幕矮 28dp），
+    // 顶部已经让出，这里绝不能补差额。只需把 statusBarTop 填上真实值，让 QML 的
+    // anyTopInset 变真 —— 否则 insetTop/osSafeTop/statusBarTop 三者全 0 会被
+    // carNoTopInset 判成「车机自绘状态栏」，再补 48dp，顶部凭空多一大块空白。
+    if (window && m_lastOsTop <= 0) {
+        const qreal sb = queryStatusBarHeightDp(window->devicePixelRatio());
+        if (sb > 0.5)
+            m_lastOsTop = sb;
+    }
+#endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0) && !defined(Q_OS_ANDROID)
     // 非 Android 平台：safeAreaMargins 四边都可用（桌面全屏/刘海屏），照常应用。
     if (!fromPlatform && window) {
@@ -679,7 +738,14 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
         && qFuzzyCompare(r, m_insetRight) && qFuzzyCompare(b, m_insetBottom)
         && qFuzzyCompare(m_lastSafeTop, m_emittedSafeTop)
         && qFuzzyCompare(m_lastSafeLeft, m_emittedSafeLeft)
-        && qFuzzyCompare(m_lastSafeRight, m_emittedSafeRight))
+        && qFuzzyCompare(m_lastSafeRight, m_emittedSafeRight)
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+        // 仅 Qt5：l/t/r/b 恒为 0，只有 statusBarTop 会从 0 变成真实值（首帧 JNI
+        // 可能还没就绪），把值变了必须 emit，否则 QML 的 anyTopInset 永远为假、
+        // 车机兜底一直误伤。Qt6 的早退逻辑保持原样，不因这次改动多抛信号。
+        && qFuzzyCompare(m_lastOsTop, m_emittedOsTop)
+#endif
+        )
         return;
     s_firstInsetsLog = false;
     // 每次安全区变化都留一行：现场排查「界面被挤到顶部 / 留白太大」时，
@@ -714,6 +780,7 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
     m_emittedSafeTop = m_lastSafeTop;
     m_emittedSafeLeft = m_lastSafeLeft;
     m_emittedSafeRight = m_lastSafeRight;
+    m_emittedOsTop = m_lastOsTop;
     emit insetsChanged();
 }
 

@@ -172,6 +172,9 @@ private:
     qreal m_emittedSafeTop = 0;
     qreal m_emittedSafeLeft = 0;
     qreal m_emittedSafeRight = 0;
+    // 上次 emit 时的系统顶部原始值。Qt5 上 l/t/r/b 恒为 0，只有 statusBarTop 会从
+    // 0 变成真实值（首帧 JNI 可能还没就绪），不把它纳入比较就会永远早退、QML 收不到。
+    qreal m_emittedOsTop = 0;
     // 窗口矩形变化时打一行几何日志（旋转/分屏/上下分屏切换时定位问题用）
     QRect m_lastGeom;
     // Qt 表面在屏幕上的真实原点（dp）：部分 ROM（逍遥模拟器/比亚迪车机实测）把
