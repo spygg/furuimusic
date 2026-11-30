@@ -221,7 +221,9 @@ jobs:
           echo "$TOOLDIR/bin" >> "$GITHUB_PATH"
           echo "MINGW_BIN=$TOOLDIR/bin" >> "$GITHUB_ENV"
 
-      # Qt 5.15.2 的官方 Linux 二进制依赖这些系统库；linuxdeployqt 解析 ldd 时也需要它们
+      # Qt 5.15.2 的官方 Linux 二进制依赖这些系统库；linuxdeployqt 解析 ldd 时也需要它们。
+      # Qt 6.11 的 libQt6Multimedia 在 Linux 上链了 PulseAudio（pa_*@PULSE_0）与 ALSA，
+      # 缺 dev 包会在链接期报一堆 undefined reference，故这两个必须装。
       - name: Install Linux runtime deps
         if: matrix.config.key == 'linux-x86_64'
         shell: bash
@@ -229,6 +231,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgl1-mesa-dev libxkbcommon-x11-0 libxcb-xinerama0 libxcb-cursor0 \
+            libpulse-dev libasound2-dev \
             desktop-file-utils patchelf file
 
       - name: Configure (CMake)
@@ -500,7 +503,18 @@ jobs:
           # -DFURUI_ANDROID_CAR_COMPAT=ON（换 manifest 完成包名伪装）
           export FURUI_CAR_COMPAT="${{ matrix.variant.car }}"
           test -f "$QT_ANDROID/bin/qt-cmake" || { echo "::error::Qt Android kit 未就位"; exit 1; }
-          bash src/scripts/build_android.sh
+          # 构建日志同时留一份：失败时把关键行转成 annotation（公开可读），
+          # 否则 Android 构建失败只留下一个退出码，看不到真正原因。
+          set +e
+          bash src/scripts/build_android.sh 2>&1 | tee android_build.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Android 构建失败（exit $rc），关键错误行："
+            grep -n -E 'error:|CMake Error|FAILURE|What went wrong|ninja: build stopped|c\+\+: fatal|No such file|Permission denied' android_build.log \
+              | tail -12 | sed 's/^/::error::/' || true
+            exit "$rc"
+          fi
 
       - name: Sign release and legacy APKs
         shell: bash

@@ -154,12 +154,15 @@ PY
         # sha1 校验：镜像侧发布 <archive>.sha1，取不到即失败而非跳过
         fetch "$url.sha1" "$dest.sha1" || { die "无法获取校验文件 $url.sha1"; }
         local expect actual
-        expect="$(awk '{print tolower($1)}' "$dest.sha1")"
-        # macOS 只有 shasum（GNU coreutils 的 sha1sum 不在系统 PATH 里）
+        expect="$(awk '{print tolower($1)}' "$dest.sha1" | tr -d '\\\r')"
+        # 从 stdin 读：Git for Windows 的 sha1sum 在带盘符/反斜杠的路径上会把
+        # 文件名转义，并在哈希前补一个 `\`（输出形如 \abc123  path\\to\\file），
+        # 直接 awk $1 会拿到 "\abc123" 与期望值永久不等；stdin 模式无文件名，
+        # 也不会触发转义。macOS 没有 sha1sum，只有 shasum -a 1。
         if [ "$(uname -s)" = "Darwin" ]; then
-            actual="$(shasum -a 1 "$dest" | awk '{print $1}')"
+            actual="$(shasum -a 1 < "$dest" | awk '{print $1}')"
         else
-            actual="$(sha1sum "$dest" | awk '{print $1}')"
+            actual="$(sha1sum < "$dest" | awk '{print $1}')"
         fi
         rm -f "$dest.sha1"
         [ "$expect" = "$actual" ] || { die "SHA1 不匹配 $archive (期望 $expect, 实际 $actual)"; }
