@@ -62,8 +62,8 @@ MV 按 AlgerMusicPlayer 的 `MvPlayer.vue` + `views/mv/index.vue` 组织：
 | 平台 | 状态 | 工具链 |
 |---|---|---|
 | Windows 10/11 x64 | 已本机实测（Qt 5 / Qt 6 双构建，Qt 5 已实播 MV） | **主交付**：Qt 6.11.1 `mingw_64` + MinGW 13.1 + CMake/Ninja（官方 FFmpeg 插件）；Qt 5.15.2 + MinGW 8.1 qmake 兼容构建（自编译 FFmpeg 静态库） |
-| Linux x64 | 构建脚本已提供，**未实机验证** | Qt 6.8.3 `gcc_64` + CMake（`qtmultimedia` 模块） |
-| macOS | 构建脚本已提供，**未实机验证** | Qt 6.8.3 `clang_64` + CMake（`qtmultimedia` 模块） |
+| Linux x64 | 构建脚本已提供，**未实机验证** | Qt 6.11.1 `gcc_64` + CMake（`qtmultimedia` 模块） |
+| macOS | 构建脚本已提供，**未实机验证** | Qt 6.11.1 `macos`（clang_64 包）+ CMake（`qtmultimedia` 模块） |
 | Android arm64-v8a | Qt 6 arm64-v8a APK 已在本机编译并签名；界面已在用户设备跑通，图标栅格化与网易二维码风控本轮修复待复测。**Qt 5 APK 仅为「基础播放」**（限制见下节） | Qt 5.15.2 + qmake + NDK 21.3 + JDK 11；或 Qt 6.11 + CMake + NDK 27 + JDK 17 |
 
 通用要求：
@@ -74,7 +74,7 @@ MV 按 AlgerMusicPlayer 的 `MvPlayer.vue` + `views/mv/index.vue` 组织：
 - **Qt 6 视频解码不需要单独编译 FFmpeg**：QtMultimedia 自带官方后端（Windows 为 `ffmpegmediaplugin.dll` + `avcodec-61.dll` 等，Android 为 `libavcodec.so` 等），`windeployqt` / `androiddeployqt` 会随包部署。**Qt 5 桌面**要走「自编译 FFmpeg 后端」小节，产物静态链接进 exe，运行时不额外带 DLL。两种构建共用 `src/thirdparty/ffmpeg/FFmpeg-n6.1.2` 源码（仅 Qt5 用），互不干扰；这份 FFmpeg n6.1.2 源码已随仓库入库（约 8.2k 文件 / 93 MB），clone 后 CMake 就能直接自动编译，不必另外下载。仓库只收录播放链路用的 n6.1.2，QtRemoteDesktop 编码链遗留的 n3.4.8 / oneVPL / nv-codec-headers / amf-sdk / install 由 `.gitignore` 排除。
 - FFmpeg 播放后端编译需要 Git Bash（Windows 提供 `sh`/`nasm`）、对应 Qt 的 MinGW 或系统 gcc/clang；Windows 用系统 SChannel、macOS 用 SecureTransport 提供 TLS，Linux 需要 OpenSSL 开发包（`libssl-dev`），都不需要额外运行时库。
 - Qt 6 Windows 用 Schannel / 自带的 OpenSSL 3，无需再手工塞 OpenSSL 1.1 DLL；`src/thirdparty/openssl1.1/` 里的 OpenSSL 1.1 运行库只给 Qt 5 兼容构建用，由 `src/cmake/FuruiOpenssl.cmake`（CMake）或 `FuruiMusic.pro` 的 win32 段（qmake）自动拷到 exe 旁，不用手工处理。
-- **内置浏览器（Qt 6）**：Windows MinGW 版 Qt 不带 QtWebView 的 WebView2 后端，也不支持 QtWebEngine，因此工程保持 MinGW 工具链、自行编译同一个后端插件（`src/cmake/FuruiWebView2.cmake`）；所需 WebView2 SDK 头与 191 KB `WebView2Loader.dll` 已入库 `src/thirdparty/webview2/`，终端只需 Edge WebView2 Runtime（Win11 自带）。插件源码复制自 **Qt 6.11.1** 且依赖 QtWebView/QtCore 私有头（`Qt6::WebViewPrivate`），所以 `FuruiWebView2.cmake` 只在 Qt 6.11.x（≥6.11.1 且 <6.12）下编译，其他版本打印明确跳过信息、内置浏览器退回外部浏览器导入——这保证 CI 的 Qt 6.8.3 不会因私有 API 差异编译失败；本机 6.11.1 主构建保留完整能力。Android 用 Qt 自带系统 WebView 后端，`androiddeployqt` 自动打包 jar/so。Qt 5 兼容构建没有 QtWebView 模块，入口自动隐藏、退回外部浏览器 + 手动粘贴 Cookie。
+- **内置浏览器（Qt 6）**：Windows MinGW 版 Qt 不带 QtWebView 的 WebView2 后端，也不支持 QtWebEngine，因此工程保持 MinGW 工具链、自行编译同一个后端插件（`src/cmake/FuruiWebView2.cmake`）；所需 WebView2 SDK 头与 191 KB `WebView2Loader.dll` 已入库 `src/thirdparty/webview2/`，终端只需 Edge WebView2 Runtime（Win11 自带）。插件源码复制自 **Qt 6.11.1** 且依赖 QtWebView/QtCore 私有头（`Qt6::WebViewPrivate`），所以 `FuruiWebView2.cmake` 只在 Qt 6.11.x（≥6.11.1 且 <6.12）下编译，其他版本打印明确跳过信息、内置浏览器退回外部浏览器导入；本机与 CI 现同为 6.11.1，主交付与流水线包都保留完整能力。Android 用 Qt 自带系统 WebView 后端，`androiddeployqt` 自动打包 jar/so。Qt 5 兼容构建没有 QtWebView 模块，入口自动隐藏、退回外部浏览器 + 手动粘贴 Cookie。
 
 ## 构建
 
@@ -82,7 +82,7 @@ MV 按 AlgerMusicPlayer 的 `MvPlayer.vue` + `views/mv/index.vue` 组织：
 
 ```bash
 cmake -S src -B build -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_PREFIX_PATH=/path/to/Qt/6.8.3/gcc_64   # Windows 为 6.11.1/mingw_64
+      -DCMAKE_PREFIX_PATH=/path/to/Qt/6.11.1/gcc_64  # Windows 为 6.11.1/mingw_64，macOS 为 6.11.1/macos
 cmake --build build --target FuruiMusic --parallel
 ```
 
@@ -337,17 +337,17 @@ Windows 主机对应 `src/scripts/build_android_qt6.bat`。CMake 的 Android 路
 
 | Job | Runner / 工具链 | 产物 |
 |---|---|---|
-| Windows (MinGW 13.1 x64) | `windows-2022`，Qt 6.8.3 `win64_mingw` + MinGW 13.1 + Ninja + `qtmultimedia` + `qtwebview` | `FuruiMusic-windows-x64.zip`（windeployqt 部署 Qt 6 运行库、QML 模块与 FFmpeg 多媒体插件；WebView2 私有插件在 6.8.3 下自动跳过） |
-| Linux (x86_64) | `ubuntu-22.04`，Qt 6.8.3 `gcc_64` + `qtmultimedia` | `FuruiMusic-linux-x86_64.AppImage` |
-| macOS (x86_64) | `macos-15-intel`，Qt 6.8.3 `clang_64` | `FuruiMusic-macos-x86_64.zip`（`FuruiMusic.app`，bundle id `cn.furui.music`） |
-| Android arm64-v8a | `ubuntu-22.04`，Qt 6.8.3 `android_arm64_v8a` + `gcc_64` host、NDK 26.1、JDK 17、build-tools 35 | `FuruiMusic-android-arm64-v8a-signed.apk`（新签名）+ `FuruiMusic-android-arm64-v8a.apk`（legacy）；车机变体同样两份，均通过 zipalign、证书与包名复检 |
+| Windows (MinGW 13.1 x64) | `windows-2022`，Qt 6.11.1 `mingw_64` + MinGW 13.1 + Ninja + `qtmultimedia` + `qtwebview` | `FuruiMusic-windows-x64.zip`（windeployqt 部署 Qt 6 运行库、QML 模块与 FFmpeg 多媒体插件；6.11.x 下 WebView2 私有插件正常编译） |
+| Linux (x86_64) | `ubuntu-22.04`，Qt 6.11.1 `gcc_64` + `qtmultimedia` | `FuruiMusic-linux-x86_64.AppImage` |
+| macOS (x86_64) | `macos-15-intel`，Qt 6.11.1 `macos`（clang_64 包） | `FuruiMusic-macos-x86_64.zip`（`FuruiMusic.app`，bundle id `cn.furui.music`） |
+| Android arm64-v8a | `ubuntu-22.04`，Qt 6.11.1 `android_arm64_v8a` + `gcc_64` host、NDK 27.1、JDK 17、build-tools 35 | `FuruiMusic-android-arm64-v8a-signed.apk`（新签名）+ `FuruiMusic-android-arm64-v8a.apk`（legacy）；车机变体同样两份，均通过 zipalign、证书与包名复检 |
 | Publish release | `ubuntu-22.04`，`needs: [build, build-android, manifest]` | 汇总全部 artifacts，`generate_release_notes` 自动生成发布说明 |
 
 - 构建命令与上面的「构建」一节一致。Windows job 实际执行的是
   `cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++`，
   再 `cmake --build build --parallel`；Linux、macOS 只是把 `-G Ninja` 与编译器指定去掉（runner 默认生成器即可）。
-- Android 侧复用 `src/scripts/build_android.sh`（CMake + `FuruiMusic_make_apk`），CI 用 Qt 6.8.3 + NDK 26.1 覆盖脚本默认的 6.11.1 + NDK 27。正式 tag 必须配置 GitHub Secrets **`RELEASE_KEYSTORE_B64`**（base64 编码的 JKS/PKCS12）、**`RELEASE_KEYSTORE_PASSWORD`**、**`RELEASE_KEY_ALIAS`**、**`RELEASE_KEY_PASSWORD`**（四项必须同时存在）。CI 先把新证书 SHA-256 嵌入 APK，再从同一未签名包生成 `*-signed.apk` 与原文件名的 legacy APK；legacy 固定使用仓库内公开 debug keystore `src/platform/android-qt6/furui-debug.keystore.b64`。清单原键 `android` / `android-carcompat` 始终指向 legacy，以兼容只按清单键下载的更老客户端；新键 `android-release` / `android-carcompat-release` 指向新签名包。新客户端按当前安装证书选择对应资产，未知证书拒绝下载。正式新密钥必须长期备份并沿用同一证书，否则已装新签名版本的用户会被识别为未知签名并停止更新。手动 `workflow_dispatch` 缺密钥时只生成临时测试新密钥，产物不发布。本地 `build_android_qt6.bat` / `build_android_car_compat.bat` 仍固定用 debug key。`src/platform/android-qt6/libs/arm64-v8a/` 的两个 OpenSSL 3 `.so` 已在 `.gitignore` 中加例外，保证 APK 里 HTTPS 可用。
-- **Qt 在线仓库元数据适配（2026-11-12）**：Qt 6.8+ 的 Android kit 移到了 `all_os/android/` 且旧树清空、linux x86_64 架构 id 由 `gcc_64` 改名 `linux_gcc_64`、MinGW 13.1 工具拆到独立名 `tools_mingw1310`——aqtinstall 3.3.0（install-qt-action 默认）尚不支持，CI 三条腿首跑全挂在 Install Qt。修法：Android kit 改用 `src/scripts/install_qt_mirror.sh` 直读 `all_os/android` 的 Updates.xml 逐包下载（sha1 校验 + 7z 解包，bash 版参照 QtRemoteDesktop 的 install_qt_mirror.ps1），另两处改用新 id。
+- Android 侧复用 `src/scripts/build_android.sh`（CMake + `FuruiMusic_make_apk`）；CI 与本地同为 Qt 6.11.1 + NDK 27.1（版本硬对齐，禁止再出现「CI 一套、本地一套」）。正式 tag 必须配置 GitHub Secrets **`RELEASE_KEYSTORE_B64`**（base64 编码的 JKS/PKCS12）、**`RELEASE_KEYSTORE_PASSWORD`**、**`RELEASE_KEY_ALIAS`**、**`RELEASE_KEY_PASSWORD`**（四项必须同时存在）。CI 先把新证书 SHA-256 嵌入 APK，再从同一未签名包生成 `*-signed.apk` 与原文件名的 legacy APK；legacy 固定使用仓库内公开 debug keystore `src/platform/android-qt6/furui-debug.keystore.b64`。清单原键 `android` / `android-carcompat` 始终指向 legacy，以兼容只按清单键下载的更老客户端；新键 `android-release` / `android-carcompat-release` 指向新签名包。新客户端按当前安装证书选择对应资产，未知证书拒绝下载。正式新密钥必须长期备份并沿用同一证书，否则已装新签名版本的用户会被识别为未知签名并停止更新。手动 `workflow_dispatch` 缺密钥时只生成临时测试新密钥，产物不发布。本地 `build_android_qt6.bat` / `build_android_car_compat.bat` 仍固定用 debug key。`src/platform/android-qt6/libs/arm64-v8a/` 的两个 OpenSSL 3 `.so` 已在 `.gitignore` 中加例外，保证 APK 里 HTTPS 可用。
+- **Qt 在线仓库元数据适配（2026-11-12）**：Qt 6.8+ 的 Android kit 移到了 `all_os/android/` 且旧树清空、linux x86_64 架构 id 由 `gcc_64` 改名 `linux_gcc_64`、MinGW 13.1 工具拆到独立名 `tools_mingw1310`——aqtinstall 3.3.0（install-qt-action 默认）尚不支持，CI 三条腿首跑全挂在 Install Qt。修法：Android kit 改用 `src/scripts/install_qt_mirror.sh` 直读 `all_os/android` 的 Updates.xml 逐包下载（sha1 校验 + 7z 解包，bash 版参照 QtRemoteDesktop 的 install_qt_mirror.ps1），另两处改用新 id。**2026-11-30 起桌面三条腿也改走同一脚本**（新增 `DesktopWindows` / `DesktopLinux` / `DesktopMac` 组件；aqtinstall 对 6.11 desktop 新布局 `qt6_6111/qt6_6111_mingw/` 解析失败），CI 与本地主交付统一 Qt 6.11.1——此前 CI 桌面停在 6.8.3，导致「本地正常、流水线包异常」的假阳性。Windows 的 MinGW 13.1 工具链仍由 `aqt install-tool` 安装（工具是 meta 包，不进 Qt 本体）。
 - **双签名 CI 尚待 GitHub runner 验证**：本机已跑通 Qt 6 CMake → APK → 两种签名 → legacy 覆盖安装，但修改后的工作流尚未推送执行；建议先手动 `workflow_dispatch` 验证流水线再打 tag。`release` job 把 `build-android` 列为发布门槛，避免发布「只有桌面包、没有安装包」的半成品。
 - 未纳入 Release：Windows XP（Qt 5.7 加载不了 QML 2.15）、MSVC 组合（本工程未验证）、Inno Setup 安装包（仓库没有 `installer/` 脚本）。
 - 验证状态：Windows 的构建/部署命令、Android 的 CMake → APK → 双签名 → legacy 覆盖安装均已在本机跑通；Linux、macOS 以及新版 Android 双签名 CI job 仍属按配置推断，需要在 GitHub runner 实际执行才能确认。

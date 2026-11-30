@@ -18,11 +18,29 @@
 # 用法：
 #   install_qt_mirror.sh --version 6.8.3 --outdir "$RUNNER_TEMP/Qt"
 #   # 产物：<outdir>/<version>/android_arm64_v8a  （arm64-v8a 全套 + qtmultimedia）
+#
+#   install_qt_mirror.sh --version 6.11.1 --outdir "$RUNNER_TEMP/Qt" --components HostLinux
+#   # 产物：<outdir>/<version>/gcc_64  （Linux x86_64 host kit，供 Android 交叉编译
+#   # 作 QT_HOST_PATH：qtbase/qtdeclarative/qttools 的 host 工具 moc/qmlcachegen/qsb）
+#
+#   install_qt_mirror.sh --version 6.11.1 --outdir "$RUNNER_TEMP/Qt" --components DesktopWindows
+#   # 产物：<outdir>/<version>/mingw_64   （Windows 桌面 kit + qtmultimedia + qtwebview）
+#   install_qt_mirror.sh --version 6.11.1 --outdir "$RUNNER_TEMP/Qt" --components DesktopLinux
+#   # 产物：<outdir>/<version>/gcc_64     （Linux 桌面 kit + qtmultimedia + qtshadertools）
+#   install_qt_mirror.sh --version 6.11.1 --outdir "$RUNNER_TEMP/Qt" --components DesktopMac
+#   # 产物：<outdir>/<version>/macos      （macOS 桌面 kit + qtmultimedia + qtshadertools）
+#
+# 桌面三件套与 Android 一样受 aqtinstall 新布局影响（qt6_6111/qt6_6111_mingw/），
+# 所以 CI 的 Windows/Linux/macOS job 也走本脚本，保证与本地主交付同为 6.11.1。
+#
+# 注意：Qt 6.11 的 Linux desktop 包解包目标是 @TargetDir@/<ver>/gcc_64（不再是
+# linux_gcc_64 子目录）；Android 包目标仍是 @TargetDir@/<ver>/android_arm64_v8a。
 # ============================================================================
 set -euo pipefail
 
 VERSION=''
 OUTDIR=''
+COMPONENTS_ARG=''
 MIRROR='https://download.qt.io/online/qtsdkrepository'
 # Android=基础 arm64-v8a kit；Multimedia=qt.qt6.*.addons.qtmultimedia（本项目 MV/播放依赖）
 COMPONENTS='Android,Multimedia,WebView'
@@ -32,17 +50,28 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --version) VERSION="$2"; shift 2 ;;
         --outdir)  OUTDIR="$2";  shift 2 ;;
+        --components) COMPONENTS_ARG="$2"; shift 2 ;;
         --mirror)  MIRROR="$2";  shift 2 ;;
         *) echo "[qt-mirror] ERROR: 未知参数 '$1'" >&2; exit 1 ;;
     esac
 done
+[ -n "$COMPONENTS_ARG" ] && COMPONENTS="$COMPONENTS_ARG"
 echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$' \
     || { echo "[qt-mirror] ERROR: 版本号不合法: '$VERSION'" >&2; exit 1; }
 [ -n "$OUTDIR" ] || { echo "[qt-mirror] ERROR: 需要 --outdir" >&2; exit 1; }
 
 SEVENZ="$(command -v 7z || command -v 7za || true)"
-[ -n "$SEVENZ" ] || { echo "[qt-mirror] ERROR: 找不到 7z（Ubuntu: apt-get install p7zip-full）" >&2; exit 1; }
-command -v python3 >/dev/null || { echo "[qt-mirror] ERROR: 需要 python3 解析 Updates.xml" >&2; exit 1; }
+# Windows runner 装了 7-Zip 但可能不在 Git Bash 的 PATH 上，按默认安装位置补探测
+if [ -z "$SEVENZ" ]; then
+    for cand in "/c/Program Files/7-Zip/7z.exe" "C:/Program Files/7-Zip/7z.exe" \
+                "/c/Program Files (x86)/7-Zip/7z.exe"; do
+        [ -x "$cand" ] && { SEVENZ="$cand"; break; }
+    done
+fi
+[ -n "$SEVENZ" ] || { echo "[qt-mirror] ERROR: 找不到 7z（Ubuntu: apt-get install p7zip-full；macOS: brew install p7zip；Windows: 装 7-Zip）" >&2; exit 1; }
+# python3 / python 都行：Windows runner 的 Git Bash 里通常只有 python.exe
+PY="$(command -v python3 || command -v python || true)"
+[ -n "$PY" ] || { echo "[qt-mirror] ERROR: 需要 python3（或 python）解析 Updates.xml" >&2; exit 1; }
 
 NO_DOTS="${VERSION//./}"
 DL="$OUTDIR/_downloads"
@@ -69,7 +98,7 @@ install_group() {
         || { echo "[qt-mirror] ERROR: 无法获取 $groupUrl/Updates.xml" >&2; exit 1; }
 
     # 解析出 (版本号, 归档名, 解包目标) 三元组；@TargetDir@ 是安装根
-    python3 - "$xml" "$pkg" "$defaultTarget" "$OUTDIR" > "$DL/plan.txt" <<'PY'
+    "$PY" - "$xml" "$pkg" "$defaultTarget" "$OUTDIR" > "$DL/plan.txt" <<'PY'
 import re, sys
 xml_path, pkg, default_target, outdir = sys.argv[1:5]
 xml = open(xml_path, encoding="utf-8").read()
@@ -117,7 +146,13 @@ PY
         rm -f "$dest.sha1"
         [ "$expect" = "$actual" ] || { echo "[qt-mirror] ERROR: SHA1 不匹配 $archive (期望 $expect, 实际 $actual)" >&2; exit 1; }
         mkdir -p "$target"
-        "$SEVENZ" x "-o$target" -y "$dest" >/dev/null
+        # 7z 是原生程序：Git Bash 下 "-o/d/a/..." 这种以 '-' 开头的参数不会被 MSYS
+        # 自动转成盘符路径，必须自己 cygpath 一下（Linux/macOS 上原样透传）。
+        if command -v cygpath >/dev/null 2>&1; then
+            "$SEVENZ" x "-o$(cygpath -w "$target")" -y "$dest" >/dev/null
+        else
+            "$SEVENZ" x "-o$target" -y "$dest" >/dev/null
+        fi
         rm -f "$dest"
     done < "$DL/plan.txt"
     rm -f "$DL/plan.txt"
@@ -155,7 +190,66 @@ for c in $(echo "$COMPONENTS" | tr ',' ' '); do
             find "$OUTDIR/$VERSION/android_arm64_v8a" -name 'Qt6WebViewConfig.cmake' | grep -q . \
                 || { echo "[qt-mirror] ERROR: 未找到 Qt6WebViewConfig.cmake（内置浏览器将不可用）" >&2; exit 1; }
             ;;
-        *) echo "[qt-mirror] ERROR: 未知组件 '$c'（支持: Android, Multimedia, WebView）" >&2; exit 1 ;;
+        HostLinux)
+            # Android 交叉编译的 host kit（QT_HOST_PATH）。Qt 6.11 起基础桌面包在
+            # linux_x64/desktop/qt6_<ver>/qt6_<ver>/ 组里，包名 qt.qt6.<ver>.linux_gcc_64；
+            # 解包目标 @TargetDir@/<ver>/gcc_64（基础包含 qtbase/qtdeclarative/qttools，
+            # moc/qmlcachegen 等 host 工具都在里面，交叉编译够用）。
+            group="$MIRROR/linux_x64/desktop/qt6_$NO_DOTS/qt6_${NO_DOTS}"
+            install_group "$group" "qt.qt6.$NO_DOTS.linux_gcc_64" \
+                "$OUTDIR/$VERSION/gcc_64"
+            [ -f "$OUTDIR/$VERSION/gcc_64/bin/qmlcachegen" ] \
+                || { echo "[qt-mirror] ERROR: 未找到 qmlcachegen，host kit 安装不完整" >&2; exit 1; }
+            # 注：基础包不含 qtshadertools（qsb），交叉编译 QML 只需 qmlcachegen，
+            # qsb 仅 Quick Compiler / 运行时着色器编译才用得到，本项目用不上。
+            ;;
+        DesktopWindows)
+            # Windows 桌面主交付 kit：win64_mingw（配套 MinGW 13.1 工具链由 CI 另装）。
+            # 基础包只含 qtbase/qtdeclarative/qtsvg/qttools，qtmultimedia（MV/播放）
+            # 与 qtwebview（内置浏览器）都是 addon，必须显式装。
+            group="$MIRROR/windows_x86/desktop/qt6_$NO_DOTS/qt6_${NO_DOTS}_mingw"
+            install_group "$group" "qt.qt6.$NO_DOTS.win64_mingw" \
+                "$OUTDIR/$VERSION/mingw_64"
+            install_group "$group" "qt.qt6.$NO_DOTS.addons.qtmultimedia.win64_mingw" \
+                "$OUTDIR/$VERSION/mingw_64"
+            install_group "$group" "qt.qt6.$NO_DOTS.addons.qtwebview.win64_mingw" \
+                "$OUTDIR/$VERSION/mingw_64"
+            # 三条腿装同一组 addon（qtshadertools 提供 qsb），避免某个平台缺工具
+            # 才在 CI 上第一次暴露问题。
+            install_group "$group" "qt.qt6.$NO_DOTS.addons.qtshadertools.win64_mingw" \
+                "$OUTDIR/$VERSION/mingw_64"
+            [ -f "$OUTDIR/$VERSION/mingw_64/bin/windeployqt.exe" ] \
+                || { echo "[qt-mirror] ERROR: 未找到 windeployqt.exe，Windows kit 不完整" >&2; exit 1; }
+            find "$OUTDIR/$VERSION/mingw_64" -name 'Qt6MultimediaConfig.cmake' | grep -q . \
+                || { echo "[qt-mirror] ERROR: 未找到 Qt6MultimediaConfig.cmake" >&2; exit 1; }
+            ;;
+        DesktopLinux)
+            # Linux 桌面 kit：解包目标 <ver>/gcc_64（与 Android 的 HostLinux 同目录规则）。
+            group="$MIRROR/linux_x64/desktop/qt6_$NO_DOTS/qt6_${NO_DOTS}"
+            install_group "$group" "qt.qt6.$NO_DOTS.linux_gcc_64" \
+                "$OUTDIR/$VERSION/gcc_64"
+            install_group "$group" "qt.qt6.$NO_DOTS.addons.qtmultimedia.linux_gcc_64" \
+                "$OUTDIR/$VERSION/gcc_64"
+            # linuxdeploy-plugin-qt 扫描 QML 依赖时会碰 qtquick 的着色器工具链，
+            # 缺 qtshadertools 会告警；基础包不含它，显式补上。
+            install_group "$group" "qt.qt6.$NO_DOTS.addons.qtshadertools.linux_gcc_64" \
+                "$OUTDIR/$VERSION/gcc_64"
+            [ -x "$OUTDIR/$VERSION/gcc_64/bin/qmake" ] \
+                || { echo "[qt-mirror] ERROR: 未找到 qmake，Linux kit 安装不完整" >&2; exit 1; }
+            ;;
+        DesktopMac)
+            # macOS kit 解包目标固定为 <ver>/macos（clang_64 只是包名）。
+            group="$MIRROR/mac_x64/desktop/qt6_$NO_DOTS/qt6_${NO_DOTS}"
+            install_group "$group" "qt.qt6.$NO_DOTS.clang_64" \
+                "$OUTDIR/$VERSION/macos"
+            install_group "$group" "qt.qt6.$NO_DOTS.addons.qtmultimedia.clang_64" \
+                "$OUTDIR/$VERSION/macos"
+            install_group "$group" "qt.qt6.$NO_DOTS.addons.qtshadertools.clang_64" \
+                "$OUTDIR/$VERSION/macos"
+            [ -x "$OUTDIR/$VERSION/macos/bin/macdeployqt" ] \
+                || { echo "[qt-mirror] ERROR: 未找到 macdeployqt，macOS kit 安装不完整" >&2; exit 1; }
+            ;;
+        *) echo "[qt-mirror] ERROR: 未知组件 '$c'（支持: Android, Multimedia, WebView, HostLinux, DesktopWindows, DesktopLinux, DesktopMac）" >&2; exit 1 ;;
     esac
 done
 

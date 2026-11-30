@@ -134,79 +134,92 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          # 桌面三条腿统一 Qt 6：QtMultimedia 自带 FFmpeg 后端（Windows 另有 WMF 兜底），
-          # MV 才能在应用内解码 MP4/H.264；Qt 5.15 桌面只有 DirectShow，放不了 MP4。
-          # 本地主构建 Qt 6.11.1 + MinGW 13.1 已实跑，CI 用 6.8.3 与 Android/macOS 对齐。
+          # 桌面三条腿统一 Qt **6.11.1**：与本地主交付（Qt 6.11.1 + MinGW 13.1）、
+          # Android job 完全一致——生产环境与测试环境必须是同一个 Qt，否则会出现
+          # 「本地好、流水线包坏」这类假阳性（Qt 6.9+ 才有 QWindow::safeAreaMargins，
+          # QtWebView2 自编译插件也依赖 6.11.x 私有 API）。
+          # aqtinstall/install-qt-action 不支持 6.11 的 desktop 新布局
+          # （qt6_6111/qt6_6111_mingw/…），统一改走仓库内镜像直装脚本。
+          # archdir 是解包后的 kit 目录名，由 install_qt_mirror.sh 决定。
           - name: Windows (MinGW 13.1 x64)
             key: windows-x64
             os: windows-2022
-            qt: '6.8.3'
+            qt: '6.11.1'
             host: windows
             target: desktop
             arch: win64_mingw
-            # Qt 包本身不含编译器；按 install-qt-action 语法装 MinGW 13.1 工具链。
-            # 注意 MinGW 工具已从 tools_mingw（只到 810）拆到独立工具名 tools_mingw1310，
-            # 旧写法会报 "package 'qt.tools.win64_mingw1310' was not found"
-            tools: 'tools_mingw1310,qt.tools.win64_mingw1310'
-            modules: 'qtmultimedia'
+            archdir: mingw_64
+            component: DesktopWindows
             artifact: FuruiMusic-windows-x64.zip
           # Linux (x86_64)
           - name: Linux (x86_64)
             key: linux-x86_64
             os: ubuntu-22.04
-            qt: '6.8.3'
+            qt: '6.11.1'
             host: linux
             target: desktop
-            # Qt 元数据里 linux x86_64 的架构 id 已由 gcc_64 改名为 linux_gcc_64，
-            # 旧 id 会报 "packages ['qt_base', 'qtmultimedia'] were not found"
             arch: linux_gcc_64
-            tools: ''
-            modules: 'qtmultimedia'
+            archdir: gcc_64
+            component: DesktopLinux
             artifact: FuruiMusic-linux-x86_64.AppImage
-          # Qt 5.15.2 的旧 macdeployqt 在新 Xcode 下解析 otool 失败，故 macOS 用 Qt 6.8.3；
-          # CMake 在 Qt 6 下自动切到 C++17（见 src/CMakeLists.txt）
+          # macOS 用同一版本；CMake 在 Qt 6 下自动切到 C++17（见 src/CMakeLists.txt）
           - name: macOS (x86_64)
             key: macos-x86_64
             os: macos-15-intel
-            qt: '6.8.3'
+            qt: '6.11.1'
             host: mac
             target: desktop
             arch: clang_64
-            tools: ''
-            # Qt 6 把 Multimedia 拆成独立模块，基础包不含 Qt6Multimedia
-            modules: 'qtmultimedia'
+            archdir: macos
+            component: DesktopMac
             artifact: FuruiMusic-macos-x86_64.zip
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ matrix.config.qt }}
-          host: ${{ matrix.config.host }}
-          target: ${{ matrix.config.target }}
-          arch: ${{ matrix.config.arch }}
-          tools: ${{ matrix.config.tools }}
-          modules: ${{ matrix.config.modules }}
-          cache: false
+      # 桌面 Qt kit 走仓库内镜像脚本（与 Android job 同一份）：aqtinstall 对 6.11
+      # 新布局解析失败，而版本必须与本地 6.11.1 严格一致。脚本按 <ver>/<archdir>
+      # 解包，和 install-qt-action 的目录布局相同；这里把 QT_ROOT_DIR/PATH 手动补齐
+      # （后续 Configure/Deploy 步骤都靠这两个环境变量定位工具）。
+      - name: Install Qt ${{ matrix.config.qt }} (mirror)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 7z：Ubuntu 走 apt，macOS runner 自带 p7zip 但不一定有 7z 命令，故兜底 brew
+          if ! command -v 7z >/dev/null 2>&1 && ! command -v 7za >/dev/null 2>&1 \
+             && [ ! -x "/c/Program Files/7-Zip/7z.exe" ]; then
+            if [ "$RUNNER_OS" = "Linux" ]; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends p7zip-full
+            else
+              brew install p7zip
+            fi
+          fi
+          bash src/scripts/install_qt_mirror.sh \
+            --version "${{ matrix.config.qt }}" \
+            --components "${{ matrix.config.component }}" \
+            --outdir "${{ runner.temp }}/Qt"
+          QTDIR="${{ runner.temp }}/Qt/${{ matrix.config.qt }}/${{ matrix.config.archdir }}"
+          test -d "$QTDIR" || { echo "::error::Qt kit 目录不存在: $QTDIR"; exit 1; }
+          echo "QT_ROOT_DIR=$QTDIR" >> "$GITHUB_ENV"
+          echo "$QTDIR/bin" >> "$GITHUB_PATH"
 
-      # BrowserController 在 macOS / Linux 下禁用 QtWebView（改用外部浏览器），
-      # 所以只为 Windows job 追加 qtwebview。Windows MinGW 的官方 WebView2 后端
-      # 被关掉，由 src/cmake/FuruiWebView2.cmake 自编译插件补上；该插件依赖
-      # Qt 6.11.x 私有 API，在 CI 的 6.8.3 下会自动跳过（详见 README）。
-      # install-qt-action@v4 自带的 aqtinstall 版本对 6.8.3 的 qtwebview addon 解析失败
-      # （dry-run 验证：用最新 aqtinstall 可正常解析并定位 .7z 下载地址）。故这里只用
-      # install-qt-action 装它稳过的 qtmultimedia，再用最新 aqtinstall 单独追加 qtwebview
-      # 到同一 Qt 目录。必须追加到 ${{ runner.temp }}/Qt（QT_ROOT_DIR 即 6.8.3/<arch>）。
-      - name: Append Qt WebView module
+      # Qt 包本身不含编译器：Windows 额外装 MinGW 13.1 工具链（tools_mingw1310）。
+      # 工具包是 meta 包（Updates.xml 里只有 MetadataName），镜像脚本不解析，交给
+      # aqtinstall 装——它只负责工具，不碰 Qt 本体，版本错配风险为零。
+      - name: Install MinGW 13.1 toolchain (Windows)
         if: matrix.config.key == 'windows-x64'
         shell: bash
         run: |
           set -euo pipefail
           python -m pip install --upgrade aqtinstall
-          python -m aqt install-qt ${{ matrix.config.host }} desktop 6.8.3 ${{ matrix.config.arch }} \
-            -m qtwebview -O "${{ runner.temp }}/Qt"
+          python -m aqt install-tool windows desktop tools_mingw1310 \
+            qt.tools.win64_mingw1310 -O "${{ runner.temp }}/Qt"
+          # 目录名可能是 mingw1310_64（aqt 约定），用 glob 兜住，写进 MINGW_BIN
+          TOOLDIR="$(ls -d "${{ runner.temp }}"/Qt/Tools/mingw1310* 2>/dev/null | head -1)"
+          [ -n "$TOOLDIR" ] || { echo "::error::未找到 MinGW 工具链目录"; exit 1; }
+          echo "$TOOLDIR/bin" >> "$GITHUB_PATH"
+          echo "MINGW_BIN=$TOOLDIR/bin" >> "$GITHUB_ENV"
 
       # Qt 5.15.2 的官方 Linux 二进制依赖这些系统库；linuxdeployqt 解析 ldd 时也需要它们
       - name: Install Linux runtime deps
@@ -227,7 +240,7 @@ jobs:
             # runner 默认是 MSVC 生成器，这里必须显式指定 MinGW 的 gcc/g++；
             # Qt 6 配套 MinGW 13.1 不在默认 PATH，configure 与 build 两步都要补
             EXTRA="-G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++"
-            export PATH="$IQTA_TOOLS/mingw1310_64/bin:$PATH"
+            export PATH="$MINGW_BIN:$PATH"
           fi
           cmake -S src -B build -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
@@ -238,7 +251,7 @@ jobs:
         run: |
           set -o pipefail
           if [ "${{ matrix.config.key }}" = "windows-x64" ]; then
-            export PATH="$IQTA_TOOLS/mingw1310_64/bin:$PATH"
+            export PATH="$MINGW_BIN:$PATH"
           fi
           cmake --build build --config Release --parallel 2>&1 | tee build.log
 
@@ -248,7 +261,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:IQTA_TOOLS) { $env:PATH = "$env:IQTA_TOOLS\mingw1310_64\bin;$env:PATH" }
+          if ($env:MINGW_BIN) { $env:PATH = "$env:MINGW_BIN;$env:PATH" }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item build\FuruiMusic.exe dist\
           # 不加 --qmldir 时 QtQuick/Controls 模块不会被复制；让 windeployqt 自动
@@ -382,12 +395,14 @@ jobs:
             group: android-carcompat-arm64-v8a
             pkg: com.netease.cloudmusic.iot
     env:
-      # Qt 6.8.3 与 macOS job 同版，install-qt-action 可直接安装；本机脚本默认
-      # 6.11.1 + NDK 27，CI 通过环境变量覆盖成这一套已发布的兼容组合。
-      QT_VERSION: '6.8.3'
+      # 必须与本地构建一致（本地 = Qt 6.11.1 + NDK 27）：Qt 6.9+ 才有
+      # QWindow::safeAreaMargins，挖孔屏 inset 兼容分支在 6.8.3 下整段被编译掉，
+      # 曾导致车机在线升级后布局错乱（本地 6.11.1 安装正常）。
+      # host kit 同版本，避免交叉工具（qmlcachegen）与 target 版本错配。
+      QT_VERSION: '6.11.1'
       ANDROID_BUILD_TOOLS: '35.0.0'
       ANDROID_PLATFORM: 'android-35'
-      ANDROID_NDK_VER: '26.1.10909125'
+      ANDROID_NDK_VER: '27.1.12297006'
       ARTIFACT_NAME: ${{ matrix.variant.artifact }}
       RELEASE_ARTIFACT_NAME: ${{ matrix.variant.releaseArtifact }}
     steps:
@@ -404,7 +419,7 @@ jobs:
       # 已清空，aqtinstall 3.3.0（install-qt-action 默认）不支持新布局——CI 首跑就是
       # "No latest version available for this request"。改用仓库内镜像直装脚本：
       # 读 Updates.xml 逐包下载、sha1 校验、7z 解包到 install-qt-action 同款目录布局
-      # （详见脚本头注释；产物 <outdir>/6.8.3/android_arm64_v8a 含 qtmultimedia）。
+      # （详见脚本头注释；产物 <outdir>/<ver>/android_arm64_v8a 含 qtmultimedia/qtwebview）。
       - name: Install Qt 6 Android kit (mirror)
         shell: bash
         run: |
@@ -415,16 +430,18 @@ jobs:
             --version "$QT_VERSION" \
             --outdir "${{ runner.temp }}/Qt"
 
-      - name: Install Qt 6 host kit (QT_HOST_PATH)
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.8.3'
-          host: linux
-          target: desktop
-          # 同上：linux x86_64 的架构 id 已由 gcc_64 改名为 linux_gcc_64
-          arch: linux_gcc_64
-          dir: ${{ runner.temp }}/Qt
-          cache: false
+      # 交叉编译 host kit（QT_HOST_PATH）也走镜像脚本：aqtinstall 对 6.11 的
+      # desktop 新布局（linux_x64/desktop/qt6_6111/qt6_6111/，解包到 gcc_64/）
+      # 支持不全，且 host 与 target 必须同版本（qmlcachegen 字节码格式）。
+      # 产物 <outdir>/<ver>/gcc_64，含 moc/qmlcachegen 等 host 工具。
+      - name: Install Qt 6 host kit (QT_HOST_PATH, mirror)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash src/scripts/install_qt_mirror.sh \
+            --version "$QT_VERSION" \
+            --outdir "${{ runner.temp }}/Qt" \
+            --components HostLinux
 
       # android-actions/setup-android 在 2026-11 的 runner 上偶发 Node 崩溃
       # （无明确错误即退出），改为手动装 cmdline-tools + sdkmanager，
@@ -444,8 +461,8 @@ jobs:
           (yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null) || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
             "platform-tools" "platforms;android-35" "build-tools;35.0.0" \
-            "ndk;26.1.10909125" >/dev/null
-          test -f "$SDK/ndk/26.1.10909125/build/cmake/android.toolchain.cmake"
+            "ndk;$ANDROID_NDK_VER" >/dev/null
+          test -f "$SDK/ndk/$ANDROID_NDK_VER/build/cmake/android.toolchain.cmake"
           test -f "$SDK/build-tools/35.0.0/apksigner"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
@@ -465,9 +482,9 @@ jobs:
         run: |
           set -euo pipefail
           export QT_ANDROID="${{ runner.temp }}/Qt/$QT_VERSION/android_arm64_v8a"
-          # install-qt-action 归一化后的 host kit 目录（action 自带 QT_ROOT_DIR，
-          # 不要手拼路径——arch 写 linux_gcc_64 时落盘目录仍是 gcc_64）
-          export QT_HOST="$QT_ROOT_DIR"
+          # 镜像脚本安装的 host kit 目录（6.11 起解包到 gcc_64 子目录）
+          export QT_HOST="${{ runner.temp }}/Qt/$QT_VERSION/gcc_64"
+          test -f "$QT_HOST/bin/qmlcachegen" || { echo "::error::Qt host kit 未就位"; exit 1; }
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/$ANDROID_NDK_VER"
           # BYD 车机特供变体：脚本内部切到 build/android_qt6_carcompat 并加
@@ -494,7 +511,7 @@ jobs:
             resources="$("$BT/aapt2" dump resources "$apk")"
             badging="$("$BT/aapt2" dump badging "$apk")"
             grep -q 'static_init_classes' <<<"$resources" \
-              || { echo "::error::APK 缺少 static_init_classes 资源，Qt 6.8 运行时会启动崩溃"; exit 1; }
+              || { echo "::error::APK 缺少 static_init_classes 资源，Qt 运行时会启动崩溃"; exit 1; }
             grep -q "package: name='${{ matrix.variant.pkg }}'" <<<"$badging" \
               || { echo "::error::APK 包名不是 ${{ matrix.variant.pkg }}，变体产物混了"; exit 1; }
           done

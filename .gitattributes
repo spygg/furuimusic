@@ -10,3 +10,6 @@
 # 免得别人用 core.autocrlf=false clone 后拿到 LF 版批处理。
 /src/scripts/*.sh text eol=lf
 /src/scripts/*.bat text eol=crlf
+
+# GitHub Actions workflow 必须保持 LF（run: | 多行块若混入 CRLF，bash 步骤会报 \r 错误）
+.github/workflows/*.yml text eol=lf
