@@ -49,6 +49,9 @@ Item {
     // captured：已经从 CookieManager 抓到登录态并交给 AuthManager，轮询暂停等结果；
     // 导入失败会把它复位，用户在页面里重新登录后还能再抓一次。
     property bool captured: false
+    // 上次尝试抓 Cookie 的时间戳（毫秒）。导入失败后用它做冷却，避免两步验证
+    // 期间每 1.2 秒重放一次登录请求。
+    property double lastCaptureAt: 0
     // 是否已经把页面上除登录区以外的部分收掉
     property bool focused: false
     property int focusTries: 0
@@ -655,6 +658,23 @@ Item {
            ? "if(!window.__furuiQsClicked&&window.__furuiZoom){"
              + "window.__furuiQsClicked=1;"
              + browser.loginJs(root.sourceId) + ";}"
+             // 页面顶部那条「当前浏览器可能影响部分功能的正常使用，建议使用最新版
+             // Chrome」是汽水合作平台自己的 UA 探测条：脚本注入的
+             // <div id="music-browser-upgrade">，position:fixed; z-index:10000，
+             // 嵌在 App 里只会把用户往下载 Chrome 上引（还发 Chrome 专有协议 Intent）。
+             // 优先按 id 直接收掉（O(1)，且它是 fixed，隐藏不动布局）；站点改 id 时
+             // 退回按文字 XPath 找。整段包在 try 里：万一 XPath 不可用也不能连累
+             // 后面的掀纱与标题回写，否则用户会对着白纱发呆。
+             + "if(!window.__furuiQsNoHint){try{"
+             + "var qbar=document.getElementById('music-browser-upgrade');"
+             + "if(!qbar)qbar=document.evaluate("
+             + "\"//div[contains(text(),'当前浏览器可能影响')]\","
+             + "document,null,9,null).singleNodeValue;"
+             + "if(qbar){window.__furuiQsNoHint=1;"
+             + "qbar.style.setProperty('display','none','important');}}catch(qex){"
+             // 兜底：XPath 不可用/被站点改写也不会中断后面的掀纱与标题回写，
+             // 顶多留着那条提示条，绝不能让用户对着白纱发呆。
+             + "window.__furuiQsNoHint=1;}}"
              + root.veilLiftJs + ";"
              + "document.title='[furui]ok:top';return 'ok:top';"
            : "")
@@ -1112,7 +1132,11 @@ Item {
             const cookie = browser.cookiesForUrl(current)
             if (cookie.length === 0) return
             if (!browser.looksLoggedIn(root.sourceId, cookie)) return
+            // 失败后冷却 8 秒再试：两步验证期间 Cookie 已部分下发，但接口一定拒。
+            // 1.2 秒一轮会把登录接口打成请求风暴，反过来干扰用户正在做的第二步验证。
+            if (Date.now() - root.lastCaptureAt < 8000) return
 
+            root.lastCaptureAt = Date.now()
             root.captured = true
             root.status = "已检测到登录态，正在导入并同步歌单…"
             app.loginByCookie(root.sourceId, cookie)
@@ -1127,9 +1151,16 @@ Item {
                 root.status = "登录成功，正在后台同步歌单"
                 root.imported()
             } else {
-                // 抓到的 Cookie 不够用（比如页面还没真正登录成功）：放开轮询再来一次
+                // 抓到的 Cookie 不够用：放开轮询，等真正登录成功再抓一次。
+                // 汽水（抖音）的两步验证是官方行为，页面上不会明说——扫完码常还要
+                // 再看一次手机验证，走验证码登录的还会被要求用抖音扫码。这时候配置
+                // 类的 Cookie 已经部分下发，抓早了接口一定拒，所以这里必须把用户
+                // 引回页面继续做完，而不是报一句「导入失败」让人以为登录坏了。
                 root.captured = false
-                root.status = "导入失败：" + message + "（在页面里重新登录后会自动重试）"
+                root.status = "登录尚未完成：若页面还要二次验证（再扫码 / 手机号验证），"
+                              + "请在页面里继续做完，完成后会自动导入"
+                if (browser.trace)
+                    console.log("[weblogin]", root.sourceId, "cookie not ready:", message)
             }
         }
     }

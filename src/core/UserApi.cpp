@@ -598,6 +598,16 @@ QJsonValue UserApi::businessRoot(const QString &sourceId, const QString &name,
         QStringList ok = listOf(ep.extra.value(QStringLiteral("successValues")));
         if (ok.isEmpty()) ok << QStringLiteral("0") << QStringLiteral("200");
         if (inner.isEmpty()) {
+            // 不是所有端点都回状态码：汽水的 /luna/me/playlist 和
+            // /luna/playlist/detail 只有 status_info + 数据本体（实测 2026-11），
+            // 照「缺状态码即失败」判会把正常回包当成同步失败。
+            // 数据本体在就按成功处理；本体也不在才是真的异常（反爬 HTML、
+            // 风控拦截页这类），仍然报错，别让空包悄悄变成「0 个歌单」。
+            if (!ep.root.isEmpty()) {
+                const QJsonValue data = Json::valueAt(root, ep.root);
+                if (!data.isUndefined() && !data.isNull())
+                    return root;
+            }
             if (error) *error = SourceConfig::instance()->nameOf(sourceId)
                 + QStringLiteral("：接口未返回业务状态码");
             return QJsonValue();

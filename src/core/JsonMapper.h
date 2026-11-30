@@ -336,6 +336,13 @@ inline Playlist mapPlaylist(const QJsonValue &v, const QVariantMap &fields, cons
     p.cover    = coverUrlOf(v, coverPath);
     p.owner    = stringAt(v, fields.value(QStringLiteral("owner")).toString());
     p.count    = stringAt(v, fields.value(QStringLiteral("count")).toString()).toInt();
+    // 同一个平台的不同歌单可能用不同字段报曲目数：汽水「我喜欢的音乐」是
+    // count_tracks，「抖音收藏的音乐」只有 resource_cnt。主字段取不到时按
+    // 配置的第二字段兜底，避免列表上显示 0 首。
+    if (p.count <= 0) {
+        const QString alt = fields.value(QStringLiteral("countAlt")).toString();
+        if (!alt.isEmpty()) p.count = stringAt(v, alt).toInt();
+    }
     if (p.sourceId.isEmpty()) p.sourceId = QString::number(qHash(p.title), 16);
     p.uid = source + QLatin1Char(':') + p.sourceId;
     if (v.isObject()) p.extra = v.toObject().toVariantMap();

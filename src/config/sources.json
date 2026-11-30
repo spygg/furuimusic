@@ -1929,7 +1929,8 @@
               "id": "id",
               "title": "title",
               "cover": "url_cover",
-              "count": "count_tracks"
+              "count": "count_tracks",
+              "countAlt": "resource_cnt"
             },
             "extra": {
               "codePath": "status_code",
