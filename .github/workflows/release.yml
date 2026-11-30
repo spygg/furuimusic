@@ -298,10 +298,10 @@ jobs:
           trap 'rc=$?; echo "::error::Deploy (Linux) 失败（exit $rc），最后的关键行："
                 grep -n -E "error|Error|ERROR|not found|No such file|cannot|failed" deploy_linux.log \
                   | tail -10 | sed "s/^/::error::/" || true' ERR
-          # Qt 6.8 新增的 Mimer SQL 驱动（libqsqlmimer.so）依赖 Qt 包里没有的
-          # libmimerapi.so，linuxdeploy-plugin-qt 部署 sqldrivers 时会整包失败。
-          # 必须在 configure 之后、linuxdeploy 之前删（configure 需要 CMake 目标文件存在）
-          rm -f "$QT_ROOT_DIR/plugins/sqldrivers/libqsqlmimer.so"
+          # 只保留 SQLite 驱动：libqsqloci 依赖 Oracle Instant Client（libclntsh.so.23.1）、
+          # libqsqlmimer 依赖 libmimerapi，两者都不在 runner 上，linuxdeploy-plugin-qt
+          # 会因为 "Could not find dependency" 整插件失败。App 只用 SQLite。
+          find "$QT_ROOT_DIR/plugins/sqldrivers" -type f ! -name 'libqsqlite.so' -delete 2>/dev/null || true
           # probonopd/linuxdeployqt 的 continuous 资产当前从 GitHub CDN 返回 504，
           # 改用 linuxdeploy + linuxdeploy-plugin-qt（versioned 资产可正常下载）
           wget --tries=5 --retry-connrefused --waitretry=5 --timeout=30 \
@@ -417,8 +417,10 @@ jobs:
       # 曾导致车机在线升级后布局错乱（本地 6.11.1 安装正常）。
       # host kit 同版本，避免交叉工具（qmlcachegen）与 target 版本错配。
       QT_VERSION: '6.11.1'
-      ANDROID_BUILD_TOOLS: '35.0.0'
-      ANDROID_PLATFORM: 'android-35'
+      # Qt 6.11.1 的 gradle 模板带进来的 androidx.core:1.17.0 要求 compileSdk ≥ 36，
+      # 用 35 会在 :checkReleaseAarMetadata 直接失败。SDK 侧同步装 36 / build-tools 36。
+      ANDROID_BUILD_TOOLS: '36.0.0'
+      ANDROID_PLATFORM: 'android-36'
       ANDROID_NDK_VER: '27.1.12297006'
       ARTIFACT_NAME: ${{ matrix.variant.artifact }}
       RELEASE_ARTIFACT_NAME: ${{ matrix.variant.releaseArtifact }}
@@ -477,10 +479,11 @@ jobs:
           export ANDROID_SDK_ROOT="$SDK"
           (yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null) || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
-            "platform-tools" "platforms;android-35" "build-tools;35.0.0" \
+            "platform-tools" "platforms;android-36" "platforms;android-35" \
+            "build-tools;36.0.0" "build-tools;35.0.0" \
             "ndk;$ANDROID_NDK_VER" >/dev/null
           test -f "$SDK/ndk/$ANDROID_NDK_VER/build/cmake/android.toolchain.cmake"
-          test -f "$SDK/build-tools/35.0.0/apksigner"
+          test -f "$SDK/build-tools/$ANDROID_BUILD_TOOLS/apksigner"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
 
@@ -527,6 +530,9 @@ jobs:
             #    不含 error: 字样），单独取它后面 8 行
             awk '/\* What went wrong/{f=1} f{print; if(++c>=9) exit}' android_build.log \
               | sed 's/^/::error::/' || true
+            # 3) 顺带把实际生效的 compileSdk 打出来（androiddeployqt 生成的 build.gradle）
+            grep -rn -m1 'compileSdk' build/*/android-build*/build.gradle 2>/dev/null \
+              | head -3 | sed 's/^/::error::compileSdk | /' || true
             exit "$rc"
           fi
 
