@@ -1,7 +1,11 @@
 {
-  "version": "1.4.59",
-  "desc": "修复\n- 搜索框聚焦导致整页布局抖动（平板 / 手机 / 模拟器三端）：聚焦期间冻结布局基准，迷你播放条不再因搜索隐藏，模拟器上被输入法污染的安全区不再误更新\n- 全面屏手机键盘被手势收起后，再点搜索框键盘不再弹出的问题\n- 桌面端点 MV 图标窗口直接跳全屏；退出全屏后窗口反而变最大化（恢复逻辑的窗口状态常量映射错误）\n- 挖孔全面屏横屏时左侧内容被裁掉：外壳不再向左推出窗口，内容贴边且完整（真机 + 挖孔模拟双验证，挖孔机整块退让 40dp 的方案已否掉）\n- Qt5 桌面白屏：QML 里声明了 Qt6 专有的窗口 padding 属性\n- 退出程序时报诊断对象空指针\n\n优化\n- 榜单 / 歌单卡片信息合并为单行：「N 首」移入标题行，去掉与左上角平台角标重复的平台名与作者行，封面墙与列表统一\n- 曲库 / 榜单所有文字按钮统一压到 32dp（返回榜单 / 播放全部 / 加入队列 / 查看 / 清空队列 / MV 地区 / 类型胶囊），主次按钮视觉语言统一\n- 设置页诊断日志瘦身：去掉长段说明文案，日志尾部改为可折叠，且仅在开启「写入日志」时显示\n- 日志改为单文件 furui.log（上限 80MB，超限只保留最近一段），不再按天分文件\n\n说明\n- 平板（小米 Pad 5）横竖屏、挖孔手机（OnePlus PLU110）横屏、比亚迪车机特供版布局均已真机验证",
+  "version": "1.4.60",
+  "desc": "修复\n- 部分歌单打开后没有歌曲（如「1000首流行经典英文歌」）：网易云旧 linuxapi 转发通道已全局 502 下线，全部接口切到 weapi；歌曲详情补齐 c 与 JSON 形式的 ids，大歌单可完整取回曲目\n- 点「同步账号」整体报错：接口迁移到 weapi 后恢复，歌单改为串行同步、每批失败重试一次，部分歌单失败时给出「已同步 N 个，M 个未完整同步」而不是一律失败\n- 正在播放有时没播完就跳到下一首：进度兜底只采信播放器真实上报的总时长，总时长报 0 时交给「停滞 4 秒」证据判断，不再按估算时长提前切歌\n- 已设置单曲循环仍继续播放下一首：看门狗三处兜底切歌都排除单曲循环，改为原地重播\n- 曲库页「同步完成：…」等提示一直不消失：提示现在 4 秒后自动清空（同步类 8 秒）\n- Android 旧机型/旧车机点击位置偏移：表面偏移只在渲染侧折抵，触摸输入不再二次平移（系统派发触摸时已扣掉偏移），模拟器与老车机点击准确\n- 车机特供版强制横屏：改为跟随设备实际方向（screenOrientation=unspecified），车机与手机竖屏均不再被拉成横屏\n\n优化\n- 曲库页搜索框后面三个图标按钮改为文字胶囊「刷新歌单 / 同步账号 / 列表」，按钮间距收紧，搜索行高度 48→42dp、内边距更紧凑\n- 竖屏下搜索框获得焦点后自动隐藏这三个按钮，把宽度让给输入区，失焦或输入法收起即恢复\n- 账号页移除「账号 API 服务（可选）」配置项\n- 应用图标资源更新（桌面与手机各密度尺寸）\n\n构建\n- GitHub CI 桌面三平台（Windows / Linux / macOS）从 Qt 6.8.3 升级到 6.11.1，与本机测试、Android 构建完全统一，避免生产环境与测试环境版本不一致",
   "history": [
+    {
+      "version": "1.4.59",
+      "desc": "修复\n- 搜索框聚焦导致整页布局抖动（平板 / 手机 / 模拟器三端）：聚焦期间冻结布局基准，迷你播放条不再因搜索隐藏，模拟器上被输入法污染的安全区不再误更新\n- 全面屏手机键盘被手势收起后，再点搜索框键盘不再弹出的问题\n- 桌面端点 MV 图标窗口直接跳全屏；退出全屏后窗口反而变最大化（恢复逻辑的窗口状态常量映射错误）\n- 挖孔全面屏横屏时左侧内容被裁掉：外壳不再向左推出窗口，内容贴边且完整（真机 + 挖孔模拟双验证，挖孔机整块退让 40dp 的方案已否掉）\n- Qt5 桌面白屏：QML 里声明了 Qt6 专有的窗口 padding 属性\n- 退出程序时报诊断对象空指针\n\n优化\n- 榜单 / 歌单卡片信息合并为单行：「N 首」移入标题行，去掉与左上角平台角标重复的平台名与作者行，封面墙与列表统一\n- 曲库 / 榜单所有文字按钮统一压到 32dp（返回榜单 / 播放全部 / 加入队列 / 查看 / 清空队列 / MV 地区 / 类型胶囊），主次按钮视觉语言统一\n- 设置页诊断日志瘦身：去掉长段说明文案，日志尾部改为可折叠，且仅在开启「写入日志」时显示\n- 日志改为单文件 furui.log（上限 80MB，超限只保留最近一段），不再按天分文件\n\n说明\n- 平板（小米 Pad 5）横竖屏、挖孔手机（OnePlus PLU110）横屏、比亚迪车机特供版布局均已真机验证"
+    },
     {
       "version": "1.4.58",
       "desc": "新增\n- Android 更新支持新老签名兼容：新签名用户下载 *-signed.apk，旧 debug 签名用户继续下载原文件名 APK；原清单键保持不变，旧客户端仍可正常更新。\n- CI 从同一未签名包生成两套签名 APK，并校验证书、包名、APK 对齐和 SHA256SUMS。\n\n修复\n- 更新器按当前安装证书选择更新包；未知签名、证书读取失败或签名不一致时阻止下载和安装。\n- 补齐 Qt 5/6 Android 证书读取与 JNI 异常处理，避免安装器误报成功。\n\n说明\n- 本版同时包含 v1.4.57 的 QuickJS/SQLite 线程化、更新包 SHA-256、账号同步与扫码代次、主题及看门狗修复。"
@@ -240,12 +244,12 @@
     }
   ],
   "downloads": {
-    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-windows-x64.zip",
-    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-linux-x86_64.AppImage",
-    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-macos-x86_64.zip",
-    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-android-arm64-v8a.apk",
-    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-android-arm64-v8a-signed.apk",
-    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-carcompat-netease-arm64-v8a.apk",
-    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.59/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
+    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.60/FuruiMusic-windows-x64.zip",
+    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.60/FuruiMusic-linux-x86_64.AppImage",
+    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.60/FuruiMusic-macos-x86_64.zip",
+    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.60/FuruiMusic-android-arm64-v8a.apk",
+    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.60/FuruiMusic-android-arm64-v8a-signed.apk",
+    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.60/FuruiMusic-carcompat-netease-arm64-v8a.apk",
+    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.60/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
   }
 }
