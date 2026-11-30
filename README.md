@@ -130,10 +130,12 @@ src\scripts\build_ffmpeg_desktop.bat            # Windows（自动找 Git Bash�
 
 ### Android
 
-Qt 5（qmake，arm64-v8a）：
+Qt 5（qmake，默认 arm64-v8a）：
 
-1. 安装 Qt 5.15.2 Android 套件、Android SDK、NDK 21.3.6528147、JDK 11。
-2. 修改 `src/scripts/build_android.bat` 里的 SDK/NDK/JDK/Qt 路径后执行，产物在 `build/android_qt5/android-build/build/outputs/apk/debug/`。
+1. 安装 Qt 5.15.2 Android 套件、Android SDK、NDK 21.3.6528147、**JDK 11**（Gradle 6.8 / AGP 3.6 不认 JDK 17，脚本会自动探测并回退）。
+2. 执行 `src/scripts/build_android.bat`（路径可用 `QT_ANDROID` 等环境变量覆盖），产物落在 `bin_android_qt5/FuruiMusic-android-qt5-arm64-v8a.apk`，debug 签名，可直接 `adb install`。
+3. 脚本支持可选 ABI：`src/scripts/build_android.bat x86_64` 产出 `FuruiMusic-android-qt5-x86_64.apk`，构建目录独立为 `build/android_qt5_x86_64/`（不与其他 ABI 混用）。注意：在逍遥模拟器（x86_64 + houdini）上 x86_64 包能安装但**启动即 abort**，崩在 `QPlatformIntegrationFactory::create`，未定位；同一模拟器跑 **arm64 包经 houdini 转译完全正常**（曲库/播放/歌词/设置/账号实测通过），日常验证请用默认 arm64。
+4. NDK clang 单个编译单元峰值可吃 1~2 GB，默认并发限 4（`FURUI_JOBS=8` 可覆盖）；核多内存小时全开会以 `LLVM ERROR: out of memory` 中断。
 
 Qt 6（CMake，arm64-v8a）：
 
@@ -153,19 +155,21 @@ Windows 主机对应 `src/scripts/build_android_qt6.bat`。CMake 的 Android 路
 
 **Android 端两处平台差异（2026-11-10 修复）**：① 图标由 `GlyphImageProvider` 栅格化，Qt 6 Android 的纹理上传对预乘 `QImage` + `QPen` 描边不稳定，图标会退化成黑色方块；现改为非预乘画布 + `QPainterPathStroker` 纯填充路径 + `RGBA8888` 返回，并关闭 QML 侧 `mipmap`。② 网易二维码在重复/空值 Cookie 头下会被风控（`code=-462`，界面提示「获取网络设备失败」一类文案）；现禁用 `QNetworkAccessManager` 自动 Cookie（`Manual` 加载/保存）、Cookie 拼接跳过空值、`Set-Cookie` 去重，并把出码改成 eapi → 明文带设备指纹 → 无 Cookie 明文三级兜底。若仍显示黑块，可查 `logcat` 的 `FuruiGlyph` 行与 App 私有目录下的 `glyph_debug.png`。
 
-### 可分发产物目录（bin_qt5 / bin_qt6 / bin_android）
+### 可分发产物目录（bin_qt5 / bin_qt6 / bin_android*）
 
-构建脚本把**可直接运行 / 安装**的产物按工具链与 Qt 版本分开落到三个目录，互相不覆盖：
+构建脚本把**可直接运行 / 安装**的产物按工具链与 Qt 版本分开落到各目录，互相不覆盖：
 
 | 目录 | 内容 | 由谁生成 |
 |---|---|---|
 | `bin_qt6/` | Qt 6.11.1 (MinGW 13.1) 桌面 exe + `windeployqt` 部署的运行库、QML 模块与 FFmpeg 多媒体插件（含 `ffmpegmediaplugin.dll` / `avcodec-61.dll`，MV 才能播） | `src/scripts/build_windows.bat`（默认主路径） |
 | `bin_qt5/` | Qt 5.15.2 (MinGW 8.1) 桌面 exe + 运行库（`FURUI_BUILD_QT5=1` 时生成；自编译 FFmpeg 静态库已链进 exe，不需额外 DLL） | `src/scripts/build_windows.bat`（设 `FURUI_BUILD_QT5=1`） |
 | `bin_android/` | 已 `zipalign` + `apksigner` 签名的 `FuruiMusic-android-arm64-v8a.apk`（可直接安装） | `src/scripts/build_android_qt6.bat` |
+| `bin_android_qt5/` | Qt 5.15.2 qmake 链路的 `FuruiMusic-android-qt5-<abi>.apk`（debug 签名，可直接安装） | `src/scripts/build_android.bat [abi]` |
+| `bin_android_carcompat/` | 车机特供变体 `FuruiMusic-carcompat-netease-arm64-v8a.apk`（包名伪装 `com.netease.cloudmusic.iot`） | `src/scripts/build_android_car_compat.bat` |
 
-- 三个目录**全部本地生成、不入库**（`.gitignore` 已排除 `bin_qt5/`、`bin_qt6/`、`bin_android/`、`*.exe`、`*.dll`、`*.apk`）。`build*/` 只放增量构建中间物，分发产物统一收口到这三个目录，便于整体打包或单独拷给测试机。
+- 五个目录**全部本地生成、不入库**（`.gitignore` 已排除 `bin_qt5/`、`bin_qt6/`、`bin_android*/`、`*.exe`、`*.dll`、`*.apk`）。`build*/` 只放增量构建中间物，分发产物统一收口到这些目录，便于整体打包或单独拷给测试机。
 - Windows 上直接双击 `bin_qt6/FuruiMusic.exe`（或 `bin_qt5/FuruiMusic.exe`）即可启动，无需再手动 `windeployqt`。
-- 旧的单一 `bin/` 目录已弃用：主交付改走 `bin_qt6/`，Qt 5 兼容构建走 `bin_qt5/`，Android 走 `bin_android/`，避免不同工具链的 DLL 混在同一目录互相覆盖。
+- 旧的单一 `bin/` 目录已弃用：主交付改走 `bin_qt6/`，Qt 5 兼容构建走 `bin_qt5/`，Android 走 `bin_android*/`，避免不同工具链的产物混在同一目录互相覆盖。
 
 ### 运行期自检（可选）
 
@@ -293,7 +297,9 @@ Windows 主机对应 `src/scripts/build_android_qt6.bat`。CMake 的 Android 路
 ├── .github/workflows/                 # Release 工作流（见下）
 ├── bin_qt6/                          # Qt 6 桌面可分发产物：windeployqt 部署的 exe + 运行库/QML/FFmpeg 插件（不入库）
 ├── bin_qt5/                          # Qt 5 桌面可分发产物（自编译 FFmpeg 后端，不入库）
-├── bin_android/                      # Android 签名 APK（arm64-v8a，不入库）
+├── bin_android/                      # Android 签名 APK（Qt 6，arm64-v8a，不入库）
+├── bin_android_qt5/                  # Qt 5 qmake 链路 APK（debug 签名，不入库）
+├── bin_android_carcompat/            # 车机特供变体 APK（包名伪装，不入库）
 ├── build*/                            # 本机增量构建目录（不入库）
 ├── build_output/                      # FFmpeg 静态库等本机产物（不入库）
 ├── reference/                         # 本地研究用参考源码（不入库）

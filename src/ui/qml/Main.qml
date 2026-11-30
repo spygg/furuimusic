@@ -401,8 +401,10 @@ ApplicationWindow {
             "page.index": pageIndex,
             "win.w": Math.round(width),
             "win.h": Math.round(height),
-            "win.topPadding": Math.round(topPadding),
-            "win.bottomPadding": Math.round(bottomPadding),
+            // Qt5 的 ApplicationWindow 没有 padding 系列属性（见 bindSafeAreaPadding），
+            // 裸引用会 ReferenceError，用 win. 前缀访问并在缺失时回 -1。
+            "win.topPadding": win.topPadding === undefined ? -1 : Math.round(win.topPadding),
+            "win.bottomPadding": win.bottomPadding === undefined ? -1 : Math.round(win.bottomPadding),
             "win.dpr": screen ? screen.devicePixelRatio : 0,
             "screen.w": screen ? Math.round(screen.width * (screen.devicePixelRatio || 1)) : 0,
             "screen.h": screen ? Math.round(screen.height * (screen.devicePixelRatio || 1)) : 0,

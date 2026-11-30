@@ -207,7 +207,9 @@ android {
     ANDROID_PACKAGE_SOURCE_DIR = $$PWD/platform/android-qt5
     ANDROID_MIN_SDK_VERSION = 21
     ANDROID_TARGET_SDK_VERSION = 30
-    ANDROID_ABIS = arm64-v8a
+    # 默认 arm64-v8a；命令行可覆盖以便在 x86_64 模拟器上直跑：
+    #   qmake ... "ANDROID_ABIS=x86_64"
+    isEmpty(ANDROID_ABIS): ANDROID_ABIS = arm64-v8a
 
     # Qt 5 Android 的 HTTPS 依赖预编译 OpenSSL，可用环境变量 ANDROID_SDK_ROOT 指向 SDK
     FURUI_SSL_PRI = $$(ANDROID_SDK_ROOT)/android_openssl/openssl.pri
