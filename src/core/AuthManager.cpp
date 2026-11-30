@@ -3740,8 +3740,15 @@ void AuthManager::syncUserLibrary(const QString &sourceId)
 
 void AuthManager::syncAll()
 {
-    for (const Account &a : accounts())
-        if (a.logged) syncUserLibrary(a.source);
+    int loggedCount = 0;
+    for (const Account &a : accounts()) {
+        if (!a.logged) continue;
+        ++loggedCount;
+        syncUserLibrary(a.source);
+    }
+    // 一个已登录账号都没有时静默返回会让按钮看起来是坏的——给出明确指引
+    if (loggedCount == 0)
+        emit toast(QStringLiteral("还没有登录账号，请先在「账号」页登录后再同步"));
 }
 
 } // namespace Furui

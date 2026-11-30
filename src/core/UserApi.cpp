@@ -3,8 +3,12 @@
 
 #include <QHash>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QRandomGenerator>
+#include <QSet>
+#include <QTimer>
 #include <QUrlQuery>
 #include <QVariantMap>
 #include <memory>
@@ -32,6 +36,38 @@ QStringList listOf(const QVariant &v)
     QStringList out;
     for (const QVariant &x : v.toList()) out << x.toString();
     return out;
+}
+
+// Cookie 串里取某个键的值：weapi 的 csrf_token 要与 Cookie 里的 __csrf 双提交一致
+QString cookieParam(const QString &cookie, const QString &key)
+{
+    const QStringList parts = cookie.split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    for (const QString &p : parts) {
+        const QString kv = p.trimmed();
+        const int eq = kv.indexOf(QLatin1Char('='));
+        if (eq <= 0) continue;
+        if (kv.left(eq).compare(key, Qt::CaseInsensitive) == 0)
+            return kv.mid(eq + 1).trimmed();
+    }
+    return QString();
+}
+
+// 浏览器 Cookie 里通常自带 __csrf；从 document.cookie 复制时可能缺失（或账号是
+// 应用内直连产生）。缺失时生成/复用随机 32 位 hex（与 AuthManager 的
+// neteaseCsrfToken 共用同一个 Settings 键，保证两条链路一致）。
+QString neteaseCookieWithCsrf(const QString &cookie)
+{
+    if (!cookieParam(cookie, QStringLiteral("__csrf")).isEmpty())
+        return cookie;
+    QString csrf = Settings::string(QStringLiteral("neteaseCsrf"));
+    if (csrf.isEmpty()) {
+        static const char hex[] = "0123456789abcdef";
+        for (int i = 0; i < 32; ++i)
+            csrf.append(QChar(hex[QRandomGenerator::global()->bounded(16)]));
+        Settings::set(QStringLiteral("neteaseCsrf"), csrf);
+    }
+    return cookie.isEmpty() ? QStringLiteral("__csrf=") + csrf
+                            : cookie + QStringLiteral("; __csrf=") + csrf;
 }
 
 // http 驱动的默认账号 API 契约（与 src/tools/account_api_server.py 一致）
@@ -196,13 +232,13 @@ UserApi *UserApi::instance()
 
 UserApi::UserApi(QObject *parent) : QObject(parent)
 {
-    // 两套加密都在启动时自检：Aes128 供 linuxapi（歌单/收藏同步），
-    // NeteaseCrypto 供 weapi（扫码/密码登录）。坏了要当场知道，而不是等用户
-    // 扫码无反应时才发现。原先只有前者自检，weapi 从未验证。
+    // 两套加密都在启动时自检：Aes128 供酷狗/咪咕等登录与加密端点，
+    // NeteaseCrypto 供 weapi（扫码/密码登录 + 歌单收藏同步）。坏了要当场知道，
+    // 而不是等用户扫码无反应时才发现。原先只有前者自检，weapi 从未验证。
     if (!Aes128::selfTest())
-        qWarning("[FuruiMusic] AES-128 self test failed: netease linuxapi will not work");
+        qWarning("[FuruiMusic] AES-128 self test failed: kugou/migu crypto will not work");
     if (!Netease::selfTest())
-        qWarning("[FuruiMusic] weapi self test failed: netease QR/password login will not work");
+        qWarning("[FuruiMusic] weapi self test failed: netease login/sync will not work");
     if (!RsaPkcs1::selfTest())
         qWarning("[FuruiMusic] RSA self test failed: migu password login will not work");
     if (!KugouLoginCrypto::selfTest())
@@ -416,27 +452,60 @@ void UserApi::callDirect(const QString &sourceId, const Endpoint &ep,
 void UserApi::callNetease(const UserApiConfig &cfg, const Endpoint &ep,
                           const QVariantMap &v, const HttpClient::Callback &cb)
 {
-    const QString forwardBase = cfg.extra.value(QStringLiteral("forwardBase"))
-                                    .toString().isEmpty()
+    // 2026-11-30：/api/linux/forward 网关已全局失效（桌面 + 真机 curl 实测 502，
+    // 合法 linuxapi 加密 body 同样 502，music.163.com 首页 200 正常），同步全部
+    // 账号在第一步 profile 就报「Error transferring」。改走登录态校验/收藏同步
+    // 已在用的 weapi 通道：ep.path 的 /api/ 换成 /weapi/，参数进 weapiForm，
+    // csrf_token 与 Cookie 里的 __csrf 双提交保持一致。
+    const QString base = cfg.extra.value(QStringLiteral("forwardBase"))
+                             .toString().isEmpty()
         ? QStringLiteral("https://music.163.com")
         : cfg.extra.value(QStringLiteral("forwardBase")).toString();
-    const QString forwardUrl = cfg.extra.value(QStringLiteral("forwardUrl"))
-                                   .toString().isEmpty()
-        ? QStringLiteral("https://music.163.com/api/linux/forward")
-        : cfg.extra.value(QStringLiteral("forwardUrl")).toString();
+    const QString cookie = v.value(QStringLiteral("cookie")).toString().trimmed();
 
-    QJsonObject payload;
-    payload.insert(QStringLiteral("method"),
-                   ep.extra.value(QStringLiteral("forwardMethod"), QStringLiteral("POST")).toString());
-    payload.insert(QStringLiteral("url"), forwardBase + Json::render(ep.path, v));
-    payload.insert(QStringLiteral("params"),
-                   QJsonObject::fromVariantMap(Json::renderMap(ep.params, v)));
+    QString webPath = Json::render(ep.path, v);
+    webPath.replace(QStringLiteral("/api/"), QStringLiteral("/weapi/"));
+    // 账号资料的 weapi 端点带 /w/ 前缀（与登录态校验同端点，实测可用）
+    if (webPath == QLatin1String("/weapi/nuser/account/get"))
+        webPath = QStringLiteral("/weapi/w/nuser/account/get");
+    // weapi 通道的版本号与 api 通道不同：歌单详情 v3→v6、歌曲详情 song→v3
+    // （与 NeteaseCloudMusicApi 的 playlist_detail/song_detail 路径一致）
+    if (webPath == QLatin1String("/weapi/v3/playlist/detail"))
+        webPath = QStringLiteral("/weapi/v6/playlist/detail");
+    if (webPath == QLatin1String("/weapi/song/detail"))
+        webPath = QStringLiteral("/weapi/v3/song/detail");
+
+    QJsonObject payload = QJsonObject::fromVariantMap(Json::renderMap(ep.params, v));
+    // weapi 的歌曲详情不是 linuxapi 的「ids=1,2,3」：必须 c=[{"id":1},…] 且
+    // ids=[1,2,3] 都是 JSON 串，缺 c 时服务端一律回「参数错误」（2026-11-30 实测，
+    // 整库同步里只有歌单本身能拉到、歌单里的歌全被判定失败就是这个原因）。
+    if (webPath == QLatin1String("/weapi/v3/song/detail")) {
+        QStringList raw = v.value(QStringLiteral("ids")).toString().split(
+            QLatin1Char(','), Qt::SkipEmptyParts);
+        QJsonArray idsArr;
+        QJsonArray cArr;
+        for (QString id : raw) {
+            id = id.trimmed();
+            const qint64 n = id.toLongLong();
+            if (n <= 0) continue;
+            idsArr.append(QJsonValue(double(n)));
+            QJsonObject one;
+            one.insert(QStringLiteral("id"), QJsonValue(double(n)));
+            cArr.append(one);
+        }
+        payload.insert(QStringLiteral("ids"),
+                       QString::fromUtf8(QJsonDocument(idsArr).toJson(QJsonDocument::Compact)));
+        payload.insert(QStringLiteral("c"),
+                       QString::fromUtf8(QJsonDocument(cArr).toJson(QJsonDocument::Compact)));
+    }
+    payload.insert(QStringLiteral("csrf_token"),
+                   cookieParam(cookie, QStringLiteral("__csrf")));
 
     QVariantMap headers = Json::renderMap(cfg.headers, v);
     const QVariantMap extraHeaders = Json::renderMap(ep.headers, v);
     for (auto it = extraHeaders.constBegin(); it != extraHeaders.constEnd(); ++it)
         headers.insert(it.key(), it.value());
-    headers.insert(QStringLiteral("Cookie"), v.value(QStringLiteral("cookie")).toString());
+    headers.insert(QStringLiteral("Cookie"), neteaseCookieWithCsrf(cookie));
     headers.insert(QStringLiteral("Content-Type"), QStringLiteral("application/x-www-form-urlencoded"));
     if (!headers.contains(QStringLiteral("User-Agent")))
         headers.insert(QStringLiteral("User-Agent"),
@@ -444,13 +513,15 @@ void UserApi::callNetease(const UserApiConfig &cfg, const Endpoint &ep,
                            "(KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36"));
     if (!headers.contains(QStringLiteral("Referer")))
         headers.insert(QStringLiteral("Referer"), QStringLiteral("https://music.163.com/"));
+    if (!headers.contains(QStringLiteral("Origin")))
+        headers.insert(QStringLiteral("Origin"), QStringLiteral("https://music.163.com"));
     for (auto it = headers.begin(); it != headers.end();) {
         if (it.value().toString().trimmed().isEmpty()) it = headers.erase(it);
         else ++it;
     }
 
-    HttpClient::instance()->request(QStringLiteral("POST"), QUrl(forwardUrl), headers,
-                                    Aes128::linuxapiForm(payload), cb);
+    HttpClient::instance()->request(QStringLiteral("POST"), QUrl(base + webPath), headers,
+                                    Netease::weapiForm(payload), cb);
 }
 
 void UserApi::callHttp(const UserApiConfig &cfg, const Endpoint &ep,
@@ -703,11 +774,16 @@ void UserApi::completePlaylistSongs(const QString &sourceId, const QString &cook
     auto got = std::make_shared<QHash<QString, Song>>();
     auto next = std::make_shared<int>(0);
     auto fillOk = std::make_shared<bool>(true);
+    // 单批重试用尽次数：网易云对连续的 song/detail POST 有软限流，偶发 502/空包，
+    // 空手重试一次基本都能补上；不重试就会把「网络抖一下」当成整单失败。
+    auto retried = std::make_shared<QSet<int>>();
     auto step = std::make_shared<std::function<void()>>();
     *step = [this, sourceId, fillName, base, want, got, next, step, preview, cb, batch,
-             requestOk, fillOk, truncated]() {
+             requestOk, fillOk, retried]() {
         if (*next >= want->size()) {
-            if (requestOk) *requestOk = !truncated && *fillOk;
+            // 按配置上限截断（maxSongs）是正常行为，不算失败——之前把 truncated
+            // 也算失败，导致任何超过默认 1000 首的歌单同步完都报「未拉全」。
+            if (requestOk) *requestOk = *fillOk;
             QVector<Song> out;
             out.reserve(want->size());
             for (const QString &id : *want) {
@@ -718,17 +794,25 @@ void UserApi::completePlaylistSongs(const QString &sourceId, const QString &cook
             if (cb) cb(out);
             return;
         }
-        const QStringList slice = want->mid(*next, batch);
-        *next += slice.size();
+        const int sliceStart = *next;
+        const QStringList slice = want->mid(sliceStart, batch);
         QVariantMap v = base;
         v.insert(QStringLiteral("ids"), slice.join(QLatin1Char(',')));
         call(sourceId, fillName, v,
-             [this, sourceId, fillName, got, step, slice, fillOk](const HttpClient::Reply &fr) {
+             [this, sourceId, fillName, got, step, slice, sliceStart, fillOk, retried, next](const HttpClient::Reply &fr) {
                  QString error;
                 const QJsonValue root = businessRoot(sourceId, fillName, fr, &error);
                 if (root.isUndefined() || root.isNull()) *fillOk = false;
                 const QVector<Song> songs = parseSongs(sourceId, fillName, fr);
                 if (songs.isEmpty()) {
+                    if (!retried->contains(sliceStart)) {
+                        retried->insert(sliceStart);
+                        qWarning().noquote() << "[userapi]" << sourceId << fillName
+                                             << "songDetail batch empty, retrying:"
+                                             << (error.isEmpty() ? fr.error : error) << fr.status;
+                        QTimer::singleShot(700, [step] { (*step)(); });
+                        return;
+                    }
                     *fillOk = false;
                     qWarning().noquote() << "[userapi]" << sourceId << fillName << "songDetail batch empty:"
                                          << (error.isEmpty() ? fr.error : error) << fr.status;
@@ -737,6 +821,7 @@ void UserApi::completePlaylistSongs(const QString &sourceId, const QString &cook
                      qWarning().noquote() << "[userapi]" << sourceId << "songDetail batch short:"
                                           << songs.size() << "/" << slice.size();
                  for (const Song &s : songs) got->insert(s.sourceId, s);
+                 *next = sliceStart + slice.size();
                  (*step)();
              });
     };
@@ -821,19 +906,28 @@ void UserApi::fetchLibrary(const QString &sourceId, const QString &cookie,
         const int songLists = out->playlistSongs.size();
         int songs = 0;
         for (const auto &pair : out->playlistSongs) songs += pair.second.size();
-        out->ok = !out->favoritesError && out->failedPlaylists == 0
-            && (!out->playlists.isEmpty() || out->favoritesLoaded);
+        // 只要拉到了数据（有歌单列表/收藏），同步的目标就达成了：未拉全的歌单
+        // 已回退本地缓存、下次同步自动重试。按「部分失败也算完成」上报，避免
+        // 用户看到「同步失败」却点开歌单什么都有、以为提示在说谎（2026-11-30 反馈）。
+        out->ok = (!out->playlists.isEmpty() || out->favoritesLoaded)
+            && (songLists > 0 || out->failedPlaylists == 0);
         const QString counts =
             QStringLiteral("%1：歌单 %2 个，收藏 %3 首，已拉取 %4 个歌单共 %5 首")
                 .arg(SourceConfig::instance()->nameOf(sourceId))
                 .arg(out->playlists.size()).arg(out->favorites.size())
                 .arg(songLists).arg(songs);
         if (out->ok) {
-            out->message = counts;
+            QString caveat;
+            if (out->failedPlaylists > 0)
+                caveat += QStringLiteral("；%1 个歌单未拉全，已保留本地缓存")
+                              .arg(out->failedPlaylists);
+            if (out->favoritesError)
+                caveat += QStringLiteral("；收藏列表未拉到，已保留本地缓存");
+            out->message = counts + caveat;
             return;
         }
         if (out->failedPlaylists > 0) {
-            out->message = counts + QStringLiteral("；%1 个歌单未完整同步，已保留本地缓存")
+            out->message = counts + QStringLiteral("；%1 个歌单未拉全，已保留本地缓存")
                                       .arg(out->failedPlaylists);
         } else if (out->message.isEmpty()) {
             // 服务端已经说明原因（签名不过、登录态失效等）时保留它，
@@ -913,32 +1007,63 @@ void UserApi::fetchLibrary(const QString &sourceId, const QString &cookie,
                         finalize();
                         if (cb) cb(*out);
                     };
-                    for (const Task &t : tasks) {
-                        call(sourceId, t.name, t.v,
-                            [this, sourceId, v, t, out, oneDone](const HttpClient::Reply &r) {
-                                // 整库同步按「每个歌单」限流：一次拉十几个大歌单时不能无上限
-                                // 地翻 song/detail，否则同步会跑上几分钟。默认 1000 与单歌单
-                                // 详情的 playlistMaxSongs 对齐——热门歌单动辄 500+ 首，旧的
-                                // 默认 500 会把「我喜欢的音乐」这类歌单悄悄砍掉一半（实测
-                                // 583 首只落库 500 首）。上限放宽到 5000 供大歌单用户配置。
-                                const int cap = qBound(1, Settings::integer(
-                                    QStringLiteral("syncPlaylistMaxSongs"), 1000), 5000);
-                                const QString cookie = v.value(QStringLiteral("cookie")).toString();
-                                auto requestOk = std::make_shared<bool>(false);
-                                completePlaylistSongs(sourceId, cookie, t.name, r, cap, requestOk.get(),
-                                    [t, out, oneDone, requestOk](const QVector<Song> &songs) {
-                                        if (t.favorites) {
-                                            out->favorites = songs;
-                                            out->favoritesError = !(*requestOk);
-                                        } else if (*requestOk) {
-                                            out->playlistSongs.append(qMakePair(t.uid, songs));
-                                        } else {
-                                            ++out->failedPlaylists;
-                                        }
-                                        oneDone();
+                    // 串行逐个拉取：网易云对并发歌单请求有风控限流，一次并行 POST
+                    // 十几个 /weapi/v6/playlist/detail 时实测只有第 1 个成功、其余
+                    // 全部失败（2026-11-30 真机 toast「歌单 9 个…已拉取 1 个」）。
+                    // 串行之外再加两件保险：任务之间留 200ms 间隔、单个歌单失败重试
+                    // 一次（软限流多是瞬时 502/空包），整批可靠落库优先于总时长。
+                    // 全部 lambda 都定义在函数作用域——嵌套 lambda 引用外层捕获要靠
+                    // 默认捕获 [=]，显式列名在 MSVC/GCC 上都能过、行为却易错。
+                    auto processTask = std::make_shared<std::function<void(int)>>();
+                    auto handleTask =
+                        std::make_shared<std::function<void(int, const HttpClient::Reply &)>>();
+                    // 已重试过的任务下标：必须跨尝试持久，否则每次重试都会新建一份
+                    // 「没重试过」的标记，拉不通的歌单会无限重试、同步永远不结束。
+                    auto retriedTasks = std::make_shared<QSet<int>>();
+                    *handleTask = [this, sourceId, v, out, oneDone, tasks, processTask, retriedTasks](
+                                      int index, const HttpClient::Reply &r) {
+                        const Task t = tasks.at(index);
+                        // 整库同步按「每个歌单」限流：一次拉十几个大歌单时不能无上限
+                        // 地翻 song/detail，否则同步会跑上几分钟。默认 1000 与单歌单
+                        // 详情的 playlistMaxSongs 对齐——热门歌单动辄 500+ 首，旧的
+                        // 默认 500 会把「我喜欢的音乐」这类歌单悄悄砍掉一半（实测
+                        // 583 首只落库 500 首）。上限放宽到 5000 供大歌单用户配置。
+                        const int cap = qBound(1, Settings::integer(
+                            QStringLiteral("syncPlaylistMaxSongs"), 1000), 5000);
+                        const QString cookie = v.value(QStringLiteral("cookie")).toString();
+                        auto requestOk = std::make_shared<bool>(false);
+                        completePlaylistSongs(sourceId, cookie, t.name, r, cap, requestOk.get(),
+                            [=](const QVector<Song> &songs) {
+                                if (!(*requestOk) && !retriedTasks->contains(index)) {
+                                    retriedTasks->insert(index);
+                                    QTimer::singleShot(900, [processTask, index] {
+                                        (*processTask)(index);
                                     });
+                                    return;
+                                }
+                                if (t.favorites) {
+                                    out->favorites = songs;
+                                    out->favoritesError = !(*requestOk);
+                                } else if (*requestOk) {
+                                    out->playlistSongs.append(qMakePair(t.uid, songs));
+                                } else {
+                                    ++out->failedPlaylists;
+                                }
+                                oneDone();
+                                QTimer::singleShot(200, [processTask, index] {
+                                    (*processTask)(index + 1);
+                                });
                             });
-                    }
+                    };
+                    *processTask = [this, sourceId, tasks, handleTask](int index) {
+                        if (index >= tasks.size()) return;
+                        const Task t = tasks.at(index);
+                        call(sourceId, t.name, t.v,
+                            [handleTask, index](const HttpClient::Reply &r) {
+                                (*handleTask)(index, r);
+                            });
+                    };
+                    (*processTask)(0);
                 });
         });
 }

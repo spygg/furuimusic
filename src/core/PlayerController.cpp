@@ -138,13 +138,16 @@ PlayerController::PlayerController(QObject *parent)
         // 兜底自动连播：部分后端（尤其在线流）在末尾不派发 EndOfMedia，
         // 距结束 150ms 内且确实在播放时排队切下一首；m_advancing 保证只触发一次。
         if (m_mode == 2 || m_advancing || m_suppressEnd) return;
-        // 时长优先取播放器上报；在线流报 0 时退回队列元数据长度（duration() 已兜底），
-        // 否则 Android 上在线流 duration=0，这条末尾兜底永远不触发，播完就停住。
-        const qint64 total = duration();
-        if (total <= 0 || pos < total - 150 || !playing()) return;
+        // 结束判定只信播放器真实上报的总长。队列元数据（song.duration）来自
+        // 平台接口，替代音源/跨平台匹配的真实音频长度与它常有几十秒偏差：
+        // 元数据偏短时 pos 先到 meta-150，整首歌被掐掉一大截（「没播完就跳走」）。
+        // 播放器报 0 时（Android 在线流常见）不在这里猜——交给看门狗的停滞
+        // 末尾兜底：真实播完时 pos 必然停住，停滞几秒再切，证据更硬。
+        const qint64 realTotal = m_player->duration();
+        if (realTotal <= 0 || pos < realTotal - 150 || !playing()) return;
         m_advancing = true;
         qInfo("进度兜底触发下一首：%s（%lld/%lld）",
-              qUtf8Printable(current().title), pos, total);
+              qUtf8Printable(current().title), pos, realTotal);
         QTimer::singleShot(0, this, [this] {
             if (m_advancing) next();
         });
@@ -716,6 +719,14 @@ void PlayerController::onWatchdog()
         if (m_everPlayed && (explicitEnd || nearEnd)) {
             // 只有明确 EOF 或确实位于尾部时，才把停止当作播完。
             // 曲中 StoppedState 是异常停止，直接 next 会无提示跳过剩余内容。
+            if (m_mode == 2) {
+                // 单曲循环：兜底路径与 EndOfMedia 分支语义一致——原地重播，
+                // 否则 Android 在线流丢 EndOfMedia 时循环模式会被看门狗切走
+                m_ended = false;
+                seek(0);
+                m_player->play();
+                return;
+            }
             m_advancing = true;
             m_ended = true;
             qInfo("看门狗：结束信号丢失，兜底下一首：%s（pos %lld / %lld，status %d）",
@@ -764,6 +775,14 @@ void PlayerController::onWatchdog()
 
     // 位置停滞：距结尾 3s 内视为播完，兜底切歌
     if (total > 0 && pos >= total - 3000) {
+        if (m_mode == 2) {
+            // 单曲循环：末尾停滞时原地重播，不推进队列
+            m_ended = false;
+            m_stallSince = 0;
+            seek(0);
+            m_player->play();
+            return;
+        }
         m_advancing = true;
         m_ended = true;
         qInfo("看门狗：末尾停滞，兜底下一首：%s（%lld/%lld）",
@@ -785,6 +804,14 @@ void PlayerController::onWatchdog()
     const qint64 tailThreshold = qMin(total / 2, qMax<qint64>(8000, total / 50));
     if (total > 0 && pos >= total - tailThreshold) {
         if (now - m_stallSince >= 4000) {
+            if (m_mode == 2) {
+                // 单曲循环：与上面两处兜底同语义——已到末尾停滞即原地重播
+                m_ended = false;
+                m_stallSince = 0;
+                seek(0);
+                m_player->play();
+                return;
+            }
             m_advancing = true;
             m_ended = true;
             qInfo("看门狗：已到末尾停滞 %lldms，按播完切下一首：%s（%lld/%lld）",

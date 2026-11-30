@@ -2,8 +2,9 @@
 // 福瑞音乐 - 账号 API：登录态验证 + 读取用户自己的资料/歌单/收藏
 //
 // 三套驱动：
-//   netease : 内置真实实现。Cookie(MUSIC_U) + linuxapi(AES-128-ECB) + /api/linux/forward
-//             转发到 /api/nuser/account/get、/api/user/playlist、/api/v3/playlist/detail。
+//   netease : 内置真实实现。Cookie(MUSIC_U + __csrf) + weapi 双重 AES + RSA 加密
+//             直发 /weapi/w/nuser/account/get、/weapi/user/playlist、/weapi/v3/playlist/detail。
+//             （旧 linuxapi /api/linux/forward 网关 2026-11 起全局 502，已弃用）
 //             算法与端点依据洛雪 wy/utils/crypto.js、wy/songList.js，并已实测返回业务 JSON。
 //   direct  : 内置直连实现。用用户自己的 Cookie 按 sources.json 里的 userApi.endpoints
 //             直接请求该平台官方接口（QQ 音乐已实现），不经过任何第三方服务。
