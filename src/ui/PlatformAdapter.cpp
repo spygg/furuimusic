@@ -15,8 +15,10 @@
 #include <cmath> // std::hypot：Qt 5.15 没有 qHypot（Qt 6 才加）
 #if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QCoreApplication>   // QNativeInterface::QAndroidApplication（Android 上随它引入）
+#include <QJniEnvironment>
 #include <QJniObject>
 #include <QtCore/qcoreapplication_platform.h>
+#include <android/log.h>
 #endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QInputDevice>
@@ -308,6 +310,83 @@ void PlatformAdapter::closeWindow(QQuickWindow *window)
     window->close();
 }
 
+// Qt 表面在屏幕上的真实原点（dp）：部分 ROM 让出系统栏的方式是「把整个表面
+// 下移/右移」，此时 mFrame 仍报全屏、Qt 的 x/y 恒 0,0，差额算法无从得知已让出。
+// 用 content view（android.R.id.content）的 getLocationOnScreen 实测原点，供
+// refreshInsets 折抵。全程原生 JNI——QJniObject::callMethod 模板对数组参数在
+// houdini 转译层（x86_64 模拟器跑 arm64 包）下会 SIGSEGV（strlen + libtcb.so），
+// 实测崩溃后改为 GetMethodID/CallVoidMethod 直调。
+void PlatformAdapter::querySurfaceOffset(QQuickWindow *window)
+{
+#if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    m_surfaceOffsetTop = 0;
+    m_surfaceOffsetLeft = 0;
+    if (!window)
+        return;
+    const QJniObject activity = QNativeInterface::QAndroidApplication::context();
+    if (!activity.isValid())
+        return;
+    QJniEnvironment env;
+    if (!env.isValid())
+        return;
+    jclass actClass = env->FindClass("android/app/Activity");
+    jclass winClass = actClass ? env->FindClass("android/view/Window") : nullptr;
+    jclass viewClass = winClass ? env->FindClass("android/view/View") : nullptr;
+    jmethodID getWindowM = actClass
+            ? env->GetMethodID(actClass, "getWindow", "()Landroid/view/Window;")
+            : nullptr;
+    jmethodID getDecorM = winClass
+            ? env->GetMethodID(winClass, "getDecorView", "()Landroid/view/View;")
+            : nullptr;
+    jmethodID findViewByIdM = viewClass
+            ? env->GetMethodID(viewClass, "findViewById", "(I)Landroid/view/View;")
+            : nullptr;
+    jmethodID locM = viewClass
+            ? env->GetMethodID(viewClass, "getLocationOnScreen", "([I)V")
+            : nullptr;
+    if (!getWindowM || !getDecorM || !findViewByIdM || !locM) {
+        env->ExceptionClear();
+        return;
+    }
+    jobject windowObj = env->CallObjectMethod(activity.object<jobject>(), getWindowM);
+    jobject decorObj = windowObj ? env->CallObjectMethod(windowObj, getDecorM) : nullptr;
+    // DecorView 本身恒在全屏原点（frame 报全屏），真正被 ROM 下移的是内容层
+    // （android.R.id.content，Qt 的表面挂在其里）——必须量它。
+    jobject contentObj = decorObj
+            ? env->CallObjectMethod(decorObj, findViewByIdM, 0x01020002)
+            : nullptr;
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(windowObj);
+        env->DeleteLocalRef(decorObj);
+        env->DeleteLocalRef(contentObj);
+        return;
+    }
+    jintArray loc = env->NewIntArray(2);
+    if (loc) {
+        const jint init[2] = { 0, 0 };
+        env->SetIntArrayRegion(loc, 0, 2, init);
+        env->CallVoidMethod(contentObj ? contentObj : decorObj, locM, loc);
+        if (!env->ExceptionCheck()) {
+            jint out[2] = { 0, 0 };
+            env->GetIntArrayRegion(loc, 0, 2, out);
+            const qreal dpr = window->devicePixelRatio() > 0
+                                  ? window->devicePixelRatio() : 1.0;
+            m_surfaceOffsetTop = out[1] / dpr;
+            m_surfaceOffsetLeft = out[0] / dpr;
+        } else {
+            env->ExceptionClear();
+        }
+        env->DeleteLocalRef(loc);
+    }
+    if (windowObj) env->DeleteLocalRef(windowObj);
+    if (decorObj) env->DeleteLocalRef(decorObj);
+    if (contentObj) env->DeleteLocalRef(contentObj);
+#else
+    Q_UNUSED(window);
+#endif
+}
+
 bool PlatformAdapter::isMultiWindow(QQuickWindow *window) const
 {
     bool multi = false;
@@ -345,6 +424,20 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
     // 状态栏高度；只让出一部分 → 补足缺口。不能用 safeAreaMargins().top()：实测机型上
     // 它返回 0、但 JNI 读到状态栏 24dp，会导致该类机型上边距仍为 0。只补 top，横屏左右不碰。
     if (window) {
+        querySurfaceOffset(window);
+        // Android 平台行为分界：API 35 起系统对 targetSdk 35 的应用强制
+        // edge-to-edge——窗口表面从屏幕 (0,0) 起铺，状态栏透明覆盖在内容上，
+        // 必须按差额补 padding。而 API < 35 的平台（逍遥模拟器 API 28、比亚迪
+        // 车机旧 Android 实测）让出系统栏的方式是「把整个 Qt 表面下移到状态栏
+        // 下沿」：窗口 mFrame 仍报全屏、DecorView/contentView 的
+        // getLocationOnScreen 也报 0,0，但渲染原点实际在 +statusBarTop 处
+        // （Main.qml 顶部色标实测：QML y=0 渲染在屏幕 63px = 28dp 处）。
+        // 此时 ai.top 只是告诉我们系统已让了多少——再按差额补就是双重让出，
+        // 首启播放页控件被推出屏幕底缘；「分屏或旋转后恢复」只是 ROM 后来
+        // 停报 insets、topMargin 归 0 掩盖了双重让出。按平台能力区分，
+        // 不是按 Qt 版本号。
+        const bool surfacePreOffset =
+                QNativeInterface::QAndroidApplication::sdkVersion() < 35;
         const AndroidInsets ai = queryAndroidInsets(window->devicePixelRatio());
         if (ai.valid) {
             m_lastOsLeft = ai.left;
@@ -392,6 +485,12 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
             const int screenW = window->screen() ? window->screen()->geometry().width() : 0;
             qreal qtInsetSide = screenW > 0
                 ? qMax(0.0, static_cast<qreal>(screenW - window->x() - window->width())) : 0.0;
+            // 版本闸门策略（全文件统一）：QT_VERSION_CHECK 只允许用于「API 存在性」
+            // 判断——safeAreaMargins/safeAreaMarginsChanged 是 Qt 6.9 新增接口，
+            // 6.5/6.8 等旧 Qt6 编不过去，必须用版本闸住，这属于用户规则里
+            // 「新增或接口变了」的合法例外。**行为**分支一律不依赖版本号：
+            // 是否自动内缩等运行时特征由 QML 按实际渲染结果探测（见 Main.qml
+            // qtAutoSafeArea），保证 6.2/6.5/6.8/6.11 任何 Qt6 版本行为一致。
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
             const QMargins safeArea = window->safeAreaMargins();
             const qreal safeTop = static_cast<qreal>(safeArea.top());
@@ -407,13 +506,27 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
             qtInsetTop = qMax(qtInsetTop, m_lastSafeTop);
             m_lastSafeLeft = qMax(m_lastSafeLeft, static_cast<qreal>(safeArea.left()));
             m_lastSafeRight = qMax(m_lastSafeRight, static_cast<qreal>(safeArea.right()));
-            // safeArea 的横向内缩同样算作「已让出」：Qt 报出了 safeArea.left/right，
-            // 说明窗口坐标系已经把挖孔那一条排除，外壳再补一次就会多出一条 40dp 死白带
-            // （PLU110 实测：补了之后导航胶囊从 6dp 挪到 46dp，播放页封面也不贴边，
-            // 用户明确否掉）。真正需要补的只有「系统既没挪窗口、也没报 safeArea」的情况。
-            qtInsetSide = qMax(qtInsetSide, static_cast<qreal>(safeArea.left()));
-            qtInsetSide = qMax(qtInsetSide, static_cast<qreal>(safeArea.right()));
+            // safeArea 的横向内缩同样算作「已让出」（见下面统一折抵）
 #endif
+            // 横向统一「贴边」语义（Qt 6.8.3 / 6.11.1 行为必须一致）：
+            // JNI DisplayCutout 的 safe inset 就是 Qt 6.9+ safeAreaMargins.left/right 的
+            // 等价物，同样算「已让出」折抵掉。Qt 6.11.1 上 safeArea 折抵后 missingLeft
+            // 恒 0（外壳贴边、挖孔条由 Backdrop 反向延伸盖住），用户在真机认可的就是
+            // 这个状态；6.8.3 没有 safeArea API，不折抵就会整块退让 40dp —— PLU110
+            // 在线升级包实测导航胶囊从 6dp 挪到 46dp（挖孔实际只有 78px 深的小圆孔，
+            // 40dp 是保守值），用户否掉的正是这个。
+            qtInsetSide = qMax(qtInsetSide, m_lastSafeLeft);
+            qtInsetSide = qMax(qtInsetSide, m_lastSafeRight);
+            // 表面偏移（DecorView 实测原点）同样算「已让出」：逍遥模拟器/比亚迪车机
+            // 一类 ROM 把整个 Qt 表面下移一个状态栏高度，Qt 自己不知道（frame 报全屏、
+            // x/y 恒 0,0），差额算法若再补满 ai.top 就是双重让出——首启播放按钮被推出
+            // 屏幕底缘（逍遥模拟器色标实测：Qt 渲染原点在屏幕 63px 处）。
+            qtInsetTop = qMax(qtInsetTop, m_surfaceOffsetTop);
+            qtInsetSide = qMax(qtInsetSide, m_surfaceOffsetLeft);
+            // 旧平台（API < 35）：表面已被系统下移 ai.top，全额折抵——
+            // missingTop 归 0，QML 不再补状态栏（内容起点 = 表面原点 = 状态栏下沿）。
+            if (surfacePreOffset)
+                qtInsetTop = qMax(qtInsetTop, ai.top);
             const qreal missingTop = ai.top - qtInsetTop;
             if (missingTop > 1.0)
                 t = qMin(missingTop, ai.top);   // 钳制，防挖孔并集偏高补过头
@@ -440,6 +553,10 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
             const qreal missingBottom = ai.bottom - qtInsetBottom;
             if (missingBottom > 1.0)
                 b = qMin(missingBottom, ai.bottom);
+            // 表面被 ROM 下移后 Qt 窗口高度不变，内容的底部 m_surfaceOffsetTop 那一截
+            // 溢出到屏幕外——底部控件被裁就是它。补同等 inset，让外壳收回来。
+            if (m_surfaceOffsetTop > 1.0)
+                b = qMax(b, m_surfaceOffsetTop);
         }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
         // 安全区异步上报（旋转、系统栏显隐），每个窗口只接一次监听触发重算。
@@ -457,6 +574,9 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
         if (ai.valid || t > 0)
             fromPlatform = true;
     }
+    // 表面被 ROM 下移的设备：输入派发由系统按表面原点换算（实测逍遥模拟器
+    // tap 屏幕 y=472dp、Qt 收到 444dp，与渲染位移 +28dp 自洽），无需折抵输入；
+    // 渲染侧的溢出已由上面的底部 inset 补齐。
 #endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0) && !defined(Q_OS_ANDROID)
     // 非 Android 平台：safeAreaMargins 四边都可用（桌面全屏/刘海屏），照常应用。
@@ -529,6 +649,26 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
               scr.width(), scr.height(), window->devicePixelRatio(),
               c ? int(c->x()) : -1, c ? int(c->y()) : -1,
               c ? int(c->width()) : -1, c ? int(c->height()) : -1);
+        // 旋转后系统栏状态有过渡期：刚转过去的一瞬间 statusBars 可能报 0（bar 还在
+        // 收起/展开动画里），随后才稳定。Qt 6.9+ 有 safeAreaMarginsChanged 异步回调
+        // 兜底，6.8.3 没有 —— 错误快照会一直卡住（PLU110 实测：横屏后顶部边距丢失、
+        // 搜索框钻进状态栏，用户手动再切一次横竖屏才恢复）。这里几何变化后延迟
+        // 重查三次，让两种 Qt 版本都能拿到稳定值；第三档 2.5s 给车机一类系统栏
+        // 动画/服务启动特别慢的设备（比亚迪车机首启底部导航条 inset 迟到，播放
+        // 控制键被遮，分屏或旋转触发重查才恢复——用户反馈）。
+        QPointer<QQuickWindow> guard(window);
+        QTimer::singleShot(350, this, [this, guard] {
+            if (guard)
+                refreshInsets(guard);
+        });
+        QTimer::singleShot(1000, this, [this, guard] {
+            if (guard)
+                refreshInsets(guard);
+        });
+        QTimer::singleShot(2500, this, [this, guard] {
+            if (guard)
+                refreshInsets(guard);
+        });
     }
     // 首次或值变化都打一行；原来值恒为 0 时会因 qFuzzyCompare 早退、永远看不到诊断日志。
     // 横竖屏切换时 l/t/r/b 可能都是 0（Qt 自己内缩了内容区、边距差额为 0），
@@ -544,14 +684,29 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
     s_firstInsetsLog = false;
     // 每次安全区变化都留一行：现场排查「界面被挤到顶部 / 留白太大」时，
     // 一眼能看出是窗口被压扁、系统栏占位，还是两套算法给出了不同答案
-    qInfo("insets: win=%dx%d at %d,%d os=%d,%d,%d safeT/L/R=%.0f/%.0f/%.0f ime=%d src=%s -> %d,%d,%d,%d",
+    qInfo("insets: win=%dx%d at %d,%d os=%d,%d,%d safeT/L/R=%.0f/%.0f/%.0f ime=%d src=%s srf=%.0f/%.0f -> %d,%d,%d,%d",
           window ? int(window->width()) : -1, window ? int(window->height()) : -1,
           window ? window->x() : -1, window ? int(window->y()) : -1,
           int(m_lastOsLeft), int(m_lastOsTop), int(m_lastOsRight),
           m_lastSafeTop, m_lastSafeLeft, m_lastSafeRight,
           int(imeVisible),
           fromPlatform ? "os" : "fallback",
+          m_surfaceOffsetTop, m_surfaceOffsetLeft,
           int(l), int(t), int(r), int(b));
+#if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    // Logger 会把 qInfo 劫持到 furui.log（release 包拿不到），真机排查时直接
+    // 同时打一份到 logcat：adb logcat -s FuruiInsets
+    __android_log_print(ANDROID_LOG_INFO, "FuruiInsets",
+                        "win=%dx%d at %d,%d os=%d,%d,%d safeT/L/R=%.0f/%.0f/%.0f ime=%d src=%s srf=%.0f/%.0f -> %d,%d,%d,%d",
+                        window ? int(window->width()) : -1, window ? int(window->height()) : -1,
+                        window ? window->x() : -1, window ? int(window->y()) : -1,
+                        int(m_lastOsLeft), int(m_lastOsTop), int(m_lastOsRight),
+                        m_lastSafeTop, m_lastSafeLeft, m_lastSafeRight,
+                        int(imeVisible),
+                        fromPlatform ? "os" : "fallback",
+                        m_surfaceOffsetTop, m_surfaceOffsetLeft,
+                        int(l), int(t), int(r), int(b));
+#endif
     m_insetLeft = l;
     m_insetTop = t;
     m_insetRight = r;

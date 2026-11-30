@@ -54,6 +54,9 @@ Item {
     // 矮窗口里把它们压到 40dp，把高度让给内容区。
     // 行高只跟冻结后的 layoutHeight 走，搜索全程（含键盘弹起/播放条让位）不变。
     readonly property int headerRowH: root.shortViewport ? 40 : theme.touchMin
+    // 搜索框行高：与 headerRowH 分开。用户反馈 48 的玻璃胶囊「内 padding 偏大、
+    // 显高」，单独收到 42（矮窗口 36），一行字仍是舒适的触控高度。
+    readonly property int searchRowH: root.shortViewport ? 36 : 42
     // 页头操作胶囊/ Tab 的紧凑高度：独立于搜索框的 headerRowH。
     // 用户反馈这些文字按钮「丑、占地方、高度偏大」，从 40/48 收紧到 30/34，
     // 字号 13→12、左右内边距 32→20。搜索框高度不受影响（继续用 headerRowH）。
@@ -513,6 +516,18 @@ Item {
         }
     }
 
+    // 顶部/底部那条提示是**临时状态**，不能常驻：hint 每次变化都重开计时，
+    // 到点自动清空。否则「同步完成：…」会一直挂在页脚，切页回来还在
+    // （用户实测反馈）。同步这种耗时结果给足 8s，行内进度类文案 4s。
+    Timer {
+        id: hintClear
+        interval: root.hint.indexOf("同步") === 0 ? 8000 : 4000
+        repeat: false
+        onTriggered: root.hint = ""
+    }
+
+    onHintChanged: if (root.hint.length > 0) hintClear.restart(); else hintClear.stop()
+
     Component.onCompleted: {
         app.refreshPlaylists()
         // 公开榜单不依赖登录：先拉一次，未登录且本地没有歌单时默认直接展示这一页
@@ -530,19 +545,18 @@ Item {
         spacing: root.pageGap
 
 
-        // 操作按钮只定义一次：宽窗口是胶囊带文字，窄窗口收成圆形图标。
-    // 两处（宽屏/窄屏）不再各实例化一份，靠 compact 属性切换外观。
+        // 操作按钮只定义一份，统一为文字胶囊：图标版（窄屏收成圆形）在真机上
+        // 看不出含义（用户实测「不知道啥意思」）。文字胶囊固定占宽，空间不足时
+        // 由搜索框的 fillWidth + minimumWidth 自动让位。
     Component {
         id: actionBar
 
         RowLayout {
-            spacing: 8
-
-            readonly property bool compact: root.width < 780
+            // 用户反馈 8 的间距偏松：文字胶囊本身两侧各留 10，8+20 显得散
+            spacing: 5
 
             // 刷新歌单：主色实填充（与搜索页「播放全部」同一套主按钮语言）
             Rectangle {
-                visible: !parent.compact
                 implicitWidth: refreshText.implicitWidth + 20
                 implicitHeight: root.chipH
                 radius: height / 2
@@ -552,7 +566,7 @@ Item {
                     id: refreshText
                     anchors.centerIn: parent
                     text: root.tabIndex === 4 ? "刷新榜单"
-                          : (root.tabIndex === 5 ? "刷新 MV" : "刷新歌单")
+                          : (root.tabIndex === 5 ? "刷新MV" : "刷新歌单")
                     color: "#FFFFFF"
                     font.pixelSize: 12
                     font.bold: true
@@ -583,52 +597,8 @@ Item {
                 }
             }
 
-            // 刷新（窄屏图标版）
+            // 同步账号：把所有已登录平台的歌单/收藏拉到本地库（未登录时上层会提示）
             Rectangle {
-                visible: parent.compact
-                implicitWidth: root.chipH
-                implicitHeight: root.chipH
-                radius: height / 2
-                color: refreshIconMa.pressed ? Qt.darker(cPrimary, 1.3)
-                       : (refreshIconMa.containsMouse ? Qt.darker(cPrimary, 1.15) : cPrimary)
-                GlyphIcon {
-                    anchors.centerIn: parent
-                    name: "refresh"
-                    size: 16
-                    color: "#FFFFFF"
-                }
-                MouseArea {
-                    id: refreshIconMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (root.tabIndex === 4) {
-                            if (root.selectedSourceId() === "qishui") {
-                                root.qishuiShowSongs = false
-                                app.loadQishuiRecommend("", "")
-                                root.hint = "正在刷新汽水模式歌单"
-                            } else {
-                                app.loadDiscovery(root.selectedSourceId())
-                                root.hint = "正在刷新各平台公开榜单"
-                            }
-                        } else if (root.tabIndex === 5) {
-                            app.loadMvList(root.mvArea, false)
-                            root.hint = "正在刷新 MV 榜单"
-                        } else {
-                            app.refreshPlaylists()
-                            root.hint = "正在刷新歌单"
-                        }
-                    }
-                }
-                ToolTip.visible: refreshIconMa.containsMouse
-                ToolTip.text: "刷新"
-                ToolTip.delay: 400
-            }
-
-            // 同步全部账号：中性胶囊
-            Rectangle {
-                visible: !parent.compact
                 implicitWidth: syncText.implicitWidth + 20
                 implicitHeight: root.chipH
                 radius: height / 2
@@ -636,7 +606,7 @@ Item {
                 Text {
                     id: syncText
                     anchors.centerIn: parent
-                    text: "同步全部账号"
+                    text: "同步账号"
                     color: cSub
                     font.pixelSize: 12
                 }
@@ -649,45 +619,21 @@ Item {
                 }
             }
 
-            // 同步（窄屏图标版）
-            Rectangle {
-                visible: parent.compact
-                implicitWidth: root.chipH
-                implicitHeight: root.chipH
-                radius: height / 2
-                color: syncIconMa.containsMouse ? root.cChipHover : root.cChip
-                GlyphIcon {
-                    anchors.centerIn: parent
-                    name: "sync"
-                    size: 16
-                    color: cSub
-                }
-                MouseArea {
-                    id: syncIconMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: { app.syncAllUserLibraries(); root.hint = "已开始同步全部账号" }
-                }
-                ToolTip.visible: syncIconMa.containsMouse
-                ToolTip.text: "同步全部账号"
-                ToolTip.delay: 400
-            }
-
-            // 网格/列表切换：圆形图标按钮
+            // 网格/列表切换：文字显示点击后要切到的视图。
             // 只在真正有「卡片墙 ↔ 列表」两种排布的页里出现（见 gridToggleAvailable），
-            // 否则点了只换个图标、内容不动，看起来就是坏按钮
+            // 否则点了只换个文案、内容不动，看起来就是坏按钮
             Rectangle {
                 visible: root.gridToggleAvailable
-                implicitWidth: root.chipH
+                implicitWidth: gridText.implicitWidth + 20
                 implicitHeight: root.chipH
                 radius: height / 2
                 color: gridMa.containsMouse ? root.cChipHover : root.cChip
-                GlyphIcon {
+                Text {
+                    id: gridText
                     anchors.centerIn: parent
-                    name: root.gridView ? "list" : "grid"
-                    size: 17
+                    text: root.gridView ? "列表" : "封面"
                     color: cSub
+                    font.pixelSize: 12
                 }
                 MouseArea {
                     id: gridMa
@@ -699,9 +645,6 @@ Item {
                         root.gridView = !root.gridView
                     }
                 }
-                ToolTip.visible: gridMa.containsMouse
-                ToolTip.text: root.gridView ? "切换为列表视图" : "切换为封面视图"
-                ToolTip.delay: 400
             }
         }
     }
@@ -709,7 +652,7 @@ Item {
     // 搜索行：音乐库自己的搜索框（原独立搜索页并入这里）
     RowLayout {
         Layout.fillWidth: true
-        Layout.preferredHeight: root.headerRowH
+        Layout.preferredHeight: root.searchRowH
         spacing: 8
 
         // 玻璃胶囊搜索框 + 清除键
@@ -722,7 +665,7 @@ Item {
             Layout.preferredWidth: 300
             Layout.minimumWidth: 120
             Layout.maximumWidth: 520
-            Layout.preferredHeight: root.headerRowH
+            Layout.preferredHeight: root.searchRowH
             radius: height / 2
             color: keyword.activeFocus ? (root.isDark ? Qt.rgba(1, 1, 1, 0.10)
                                                        : Qt.rgba(0, 0, 0, 0.03))
@@ -921,8 +864,8 @@ Item {
         // 搜索框左侧的放大镜和键盘回车都能发起搜索
         Rectangle {
             visible: root.width >= 780
-            Layout.preferredWidth: root.headerRowH
-            Layout.preferredHeight: root.headerRowH
+            Layout.preferredWidth: root.searchRowH
+            Layout.preferredHeight: root.searchRowH
             radius: height / 2
             color: searchMa.pressed ? Qt.darker(cPrimary, 1.1)
                    : searchMa.containsMouse ? Qt.darker(cPrimary, 1.15) : cPrimary
@@ -944,7 +887,13 @@ Item {
         Item { Layout.fillWidth: true; Layout.preferredWidth: 0 }
 
         Loader {
+            id: actionBarLoader
             Layout.alignment: Qt.AlignVCenter
+            // 竖屏（窄窗口）搜索框激活时藏起三个文字胶囊，把整行宽度让给搜索框；
+            // 失去焦点自动恢复。横屏空间充裕，保持常显。
+            // 判据必须带 imeVisible：Android 返回键只收键盘、不清 QML 焦点
+            // （输入框边框仍是绿色），只按 activeFocus 判断按钮会一直不回来。
+            visible: !(keyword.activeFocus && root.imeVisible && root.width < 780)
             sourceComponent: actionBar
         }
     }

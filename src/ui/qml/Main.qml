@@ -83,10 +83,19 @@ ApplicationWindow {
         repeat: true
         onTriggered: {
             if (Qt.inputMethod && Qt.inputMethod.visible) return
-            if (platform.osSafeTop <= platform.statusBarTop + 1) return
             const ci = win.contentItem
-            if (!ci || platform.statusBarTop <= 0) return
-            const expected = platform.statusBarTop
+            if (!ci) return
+            // 目标值对称化（v1.4.59 首启播放页贴底的根因）：
+            //   - osSafeTop 明显大于纯状态栏 = IME 高度卡进了 safeArea → 钳回状态栏；
+            //   - 污染解除后必须恢复自然值，否则 contentItem 永远停在被钳的位置——
+            //     旧实现「osSafeTop <= statusBarTop+1 就 return」是单向棘轮：逍遥模拟器
+            //     首启键盘/过渡态污染触发一次钉扎后 ci.y 永久=28dp，叠加 shell topMargin
+            //     后播放页控件被推出屏底（旋转看似恢复只是 topMargin 归 0 掩盖了钉扎）。
+            //   自然值取 osSafeTop 本身对两类机型都自洽：差额机型 Qt 不内缩、ci.y 自然
+            //   为 0（osSafeTop 此时也是 0）；Qt 6.9+ 自动内缩机型 ci.y 本来就等于
+            //     safeArea.top（= osSafeTop），写回同值 = 无操作，不会与 Qt 打架。
+            const expected = platform.osSafeTop > platform.statusBarTop + 1
+                             ? platform.statusBarTop : platform.osSafeTop
             if (Math.abs(ci.y - expected) <= 1) return
             const delta = ci.y - expected
             console.log("IMEFIX ci.y=" + ci.y + "->" + expected
@@ -252,9 +261,22 @@ ApplicationWindow {
         // ② 横屏挖孔在左侧（osSafeLeft>0，如真机 3B663）不命中，摄像头不被压到；
         // ③ 车机一类「不上报任何顶部 inset」的设备不命中 —— 收紧会让搜索框
         //    贴死屏幕顶、被车机自绘的状态栏盖住一半（用户反馈的车机 bug）。
+        // ④ 不读编译期 Qt 版本号，改用运行时探测：「Qt 已自动让出安全区」指的是
+        //    ApplicationWindow 把 safeAreaMargins 折进 contentItem 的 padding（Qt 6.9
+        //    新增的行为），但与其背版本号，不如直接量渲染结果 —— contentItem 顶部
+        //    相对窗口被内缩 ≥4dp 即认定已让出。任何 Qt 小版本（6.2/6.5/6.8/6.11…）
+        //    行为一致；启动早期 contentItem 尚无尺寸时按 false（保守方向：宁可完整
+        //    让出，不让内容钻进状态栏底下），布局稳定后绑定自动重算。
+        readonly property bool qtAutoSafeArea: {
+            const ci = win.contentItem
+            if (!ci || ci.height <= 0 || win.height <= 0)
+                return false
+            return ci.y >= 4
+        }
         readonly property bool landscapeShell: forceMobileShell && win.width > win.height
                                                && platform.osSafeLeft <= 0
                                                && anyTopInset
+                                               && qtAutoSafeArea
         // 车机兜底：状态栏由车机自行绘制并盖在窗口上，不向 Qt 上报任何顶部 inset，
         // QML 无从得知被压掉多少，曲库页搜索框会被盖住一半。补 48dp 让出空间。
         // 只在 Android + 三类顶部 inset 全 0 时生效：手机/平板/模拟器都有

@@ -28,7 +28,6 @@ Item {
     property var methods: []
     property string hint: ""
     property bool hintError: false
-    property string apiStatus: ""
 
     readonly property bool hasQr: root.method === "qrcode"
     readonly property bool hasPhone: root.method === "phone"
@@ -146,10 +145,6 @@ Item {
             root.method = root.methods.indexOf("qrcode") >= 0
                           ? "qrcode"
                           : (root.methods.length > 0 ? root.methods[0] : "")
-        root.apiStatus = root.selectedSource.length > 0
-                        ? app.accountApiStatus(root.selectedSource) : ""
-        if (root.selectedSource.length > 0)
-            apiBaseField.text = app.accountApiBaseFor(root.selectedSource)
     }
 
     onSelectedSourceChanged: {
@@ -226,10 +221,7 @@ Item {
             root.hint = (ok ? "同步完成：" : "同步失败：") + message
             root.hintError = !ok
         }
-        function onSettingsChanged() {
-            if (root.selectedSource.length > 0)
-                root.apiStatus = app.accountApiStatus(root.selectedSource)
-        }
+        function onSettingsChanged() { }
     }
 
     // 页面底色 + 顶部一层品牌色淡出，跟播放页的沉浸感呼应，又不抢内容
@@ -1388,82 +1380,6 @@ Item {
                 }
 
                 Item { Layout.fillWidth: true }
-
-                Text {
-                    text: root.apiStatus
-                    color: cSub
-                    font.pixelSize: theme.fontXs
-                    elide: Text.ElideRight
-                    Layout.maximumWidth: root.width * 0.45
-                    visible: !root.narrow
-                }
-            }
-
-            // ---- 账号 API 服务 ----
-            // 这里刻意不用「外框 Rectangle + 内部 ColumnLayout implicitHeight」的包裹写法：
-            // 内层 Text 是 wrap 的，高度依赖宽度、宽度又来自外框，QML 会报 preferredHeight 绑定循环。
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 1
-                color: cLine
-                visible: root.selectedSource.length > 0
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                visible: root.selectedSource.length > 0
-                spacing: 8
-
-                Text {
-                    text: "账号 API 服务（可选）"
-                    color: cText
-                    font.pixelSize: 12
-                    font.bold: true
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: "未内置账号接口的平台，可自建服务后在此填写地址，用于同步歌单与收藏。"
-                    color: cSub
-                    font.pixelSize: theme.fontXs
-                    lineHeight: 1.4
-                    wrapMode: Text.Wrap
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    TextField {
-                        id: apiBaseField
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: theme.touchMin
-                        placeholderText: "http://127.0.0.1:9764"
-                        color: cText
-                        placeholderTextColor: theme.mutedText
-                        font.pixelSize: 12
-                        leftPadding: 11
-                        background: Rectangle { color: cField; radius: 10; border.width: 1; border.color: cLine }
-                    }
-                    Rectangle {
-                        Layout.preferredWidth: 62
-                        Layout.preferredHeight: theme.touchMin
-                        radius: 10
-                        color: cField
-                        Text {
-                            anchors.centerIn: parent
-                            text: "保存"
-                            color: cText
-                            font.pixelSize: 12
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: {
-                                app.setAccountApiBaseFor(root.selectedSource, apiBaseField.text)
-                                root.apiStatus = app.accountApiStatus(root.selectedSource)
-                                root.hint = "账号接口地址已保存"
-                                root.hintError = false
-                            }
-                        }
-                    }
-                }
             }
 
             Text {

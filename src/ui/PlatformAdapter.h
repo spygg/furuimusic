@@ -64,6 +64,9 @@ class PlatformAdapter : public QObject {
     Q_PROPERTY(qreal osSafeLeft READ osSafeLeft NOTIFY insetsChanged)
     // 同上，挖孔在右侧（另一方向旋转）时的横向内缩量。
     Q_PROPERTY(qreal osSafeRight READ osSafeRight NOTIFY insetsChanged)
+    // 「Qt 是否已自动让出安全区」不再由 C++ 版本闸门给出（旧实现 #if 6.9+ 返回
+    // 常量，任何 <6.9 的 Qt6 小版本都会被一刀切），QML 侧 Main.qml 用
+    // qtAutoSafeArea 运行时探测 contentItem 的实际内缩量，行为与编译版本解耦。
     // 触控优先：车机即使跑桌面壳也是手指操作，hover 才有的入口必须常驻可见。
     // 桌面端按系统上报的输入设备自动判断（有触摸屏即为真），不再提供手开关。
     Q_PROPERTY(bool touchPrimary READ touchPrimary NOTIFY touchPrimaryChanged)
@@ -124,6 +127,10 @@ public:
     // 重新计算安全区边距：窗口尺寸、可见状态、屏幕或 DPR 变化时由 QML 调用
     Q_INVOKABLE void refreshInsets(QQuickWindow *window);
 
+    // Qt 表面在屏幕上的真实原点（dp），写入 m_surfaceOffsetTop/Left（仅 Android）
+    void querySurfaceOffset(QQuickWindow *window);
+
+public:
     // 是否处于分屏/多窗口（Android 原生 isInMultiWindowMode + 窗口/屏幕宽度兜底）。
     // 车机上分屏后的窗口仍可能很宽（半屏 960dp），单靠宽度阈值会误选桌面壳。
     Q_INVOKABLE bool isMultiWindow(QQuickWindow *window) const;
@@ -167,6 +174,14 @@ private:
     qreal m_emittedSafeRight = 0;
     // 窗口矩形变化时打一行几何日志（旋转/分屏/上下分屏切换时定位问题用）
     QRect m_lastGeom;
+    // Qt 表面在屏幕上的真实原点（dp）：部分 ROM（逍遥模拟器/比亚迪车机实测）把
+    // 整个 Qt 表面下移一个状态栏高度来让出系统栏，但 mFrame 仍报全屏、Qt 自己
+    // 不知道（window->x()/y() 恒 0,0）。不把这个偏移算进「已让出」，差额算法
+    // 会在已下移的表面上再补一次状态栏高度 = 双重让出，播放页底部被推出屏幕
+    // （首启播放按钮贴死屏幕底缘；旋转后 ROM 停报 insets 掩盖了问题）。
+    // 用 DecorView.getLocationOnScreen 每次刷新 insets 时实测。
+    qreal m_surfaceOffsetTop = 0;
+    qreal m_surfaceOffsetLeft = 0;
 };
 
 } // namespace Furui
