@@ -38,6 +38,10 @@
 # ============================================================================
 set -euo pipefail
 
+# 统一错误出口：GitHub Actions 会把 ::error:: 变成 annotation（公开可见），
+# 本地跑只是普通文本。CI 失败时靠它把真实原因留在 run 页面上，不用翻几万行日志。
+die() { echo "::error::[qt-mirror] $*" >&2; exit 1; }
+
 VERSION=''
 OUTDIR=''
 COMPONENTS_ARG=''
@@ -52,26 +56,40 @@ while [ $# -gt 0 ]; do
         --outdir)  OUTDIR="$2";  shift 2 ;;
         --components) COMPONENTS_ARG="$2"; shift 2 ;;
         --mirror)  MIRROR="$2";  shift 2 ;;
-        *) echo "[qt-mirror] ERROR: 未知参数 '$1'" >&2; exit 1 ;;
+        *) die "未知参数 '$1'" ;;
     esac
 done
 [ -n "$COMPONENTS_ARG" ] && COMPONENTS="$COMPONENTS_ARG"
 echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$' \
-    || { echo "[qt-mirror] ERROR: 版本号不合法: '$VERSION'" >&2; exit 1; }
-[ -n "$OUTDIR" ] || { echo "[qt-mirror] ERROR: 需要 --outdir" >&2; exit 1; }
+    || { die "版本号不合法: '$VERSION'"; }
+[ -n "$OUTDIR" ] || { die "需要 --outdir"; }
 
-SEVENZ="$(command -v 7z || command -v 7za || true)"
-# Windows runner 装了 7-Zip 但可能不在 Git Bash 的 PATH 上，按默认安装位置补探测
+SEVENZ="$(command -v 7z || command -v 7za || command -v 7zr || true)"
+# Windows runner 装了 7-Zip 但可能不在 Git Bash 的 PATH 上，按默认安装位置补探测。
+# 用 -f 而不是 -x：MSYS 对 .exe 的可执行位判断并不可靠，文件在就能跑。
 if [ -z "$SEVENZ" ]; then
-    for cand in "/c/Program Files/7-Zip/7z.exe" "C:/Program Files/7-Zip/7z.exe" \
-                "/c/Program Files (x86)/7-Zip/7z.exe"; do
-        [ -x "$cand" ] && { SEVENZ="$cand"; break; }
+    for cand in "/c/Program Files/7-Zip/7z.exe" "/c/Program Files (x86)/7-Zip/7z.exe" \
+                "C:/Program Files/7-Zip/7z.exe" \
+                "/c/ProgramData/chocolatey/bin/7z.exe" \
+                "${LOCALAPPDATA:-/nonexistent}/Programs/7-Zip/7z.exe"; do
+        if [ -f "$cand" ]; then SEVENZ="$cand"; break; fi
     done
 fi
-[ -n "$SEVENZ" ] || { echo "[qt-mirror] ERROR: 找不到 7z（Ubuntu: apt-get install p7zip-full；macOS: brew install p7zip；Windows: 装 7-Zip）" >&2; exit 1; }
-# python3 / python 都行：Windows runner 的 Git Bash 里通常只有 python.exe
-PY="$(command -v python3 || command -v python || true)"
-[ -n "$PY" ] || { echo "[qt-mirror] ERROR: 需要 python3（或 python）解析 Updates.xml" >&2; exit 1; }
+[ -n "$SEVENZ" ] || die "找不到 7z（Ubuntu: apt-get install p7zip-full；macOS: brew install p7zip；Windows: 装 7-Zip；已试 PATH 与 Program Files/Chocolatey/LOCALAPPDATA 默认路径）"
+
+# python3 / python 都行，但必须真的能跑：Windows 上 python3.exe 常是应用商店
+# 存根（存在、可 command -v，执行却返回错误），直接拿它会在这里静默失败。
+PY=''
+for cand in python3 python py; do
+    if command -v "$cand" >/dev/null 2>&1 \
+       && "$cand" -c 'import sys, re, json; sys.exit(0 if sys.version_info[0] == 3 else 1)' >/dev/null 2>&1; then
+        PY="$cand"; break
+    fi
+done
+[ -n "$PY" ] || die "需要可用的 Python 3 解析 Updates.xml（Windows 商店存根 python3.exe 不算）"
+PY_PATH="$(command -v "$PY")"
+PY_VER="$("$PY" -V 2>&1 | tr -d '\r')"
+echo "[qt-mirror] python   : $PY_PATH ($PY_VER)"
 
 NO_DOTS="${VERSION//./}"
 DL="$OUTDIR/_downloads"
@@ -95,7 +113,7 @@ install_group() {
     local groupUrl="$1" pkg="$2" defaultTarget="$3"
     local xml="$DL/$(echo "$pkg" | tr -c 'A-Za-z0-9._-' '_').Updates.xml"
     fetch "$groupUrl/Updates.xml" "$xml" \
-        || { echo "[qt-mirror] ERROR: 无法获取 $groupUrl/Updates.xml" >&2; exit 1; }
+        || { die "无法获取 $groupUrl/Updates.xml"; }
 
     # 解析出 (版本号, 归档名, 解包目标) 三元组；@TargetDir@ 是安装根
     "$PY" - "$xml" "$pkg" "$defaultTarget" "$OUTDIR" > "$DL/plan.txt" <<'PY'
@@ -104,7 +122,7 @@ xml_path, pkg, default_target, outdir = sys.argv[1:5]
 xml = open(xml_path, encoding="utf-8").read()
 m = re.search(r'<Name>' + re.escape(pkg) + r'</Name>(.*?)</PackageUpdate>', xml, re.S)
 if not m:
-    sys.stderr.write("[qt-mirror] ERROR: 包 %s 不在该 group（Qt 版本或仓库布局变了？）\n" % pkg)
+    sys.stderr.write("::error::[qt-mirror] 包 %s 不在该 group（Qt 版本或仓库布局变了？）\n" % pkg)
     sys.exit(2)
 blk = m.group(1)
 ver = re.search(r'<Version>([^<]+)</Version>', blk).group(1)
@@ -132,9 +150,9 @@ PY
         local url="$groupUrl/$pkg/$ver$archive"
         local dest="$DL/$archive"
         echo "[qt-mirror] [$n/$total] $archive"
-        fetch "$url" "$dest" || { echo "[qt-mirror] ERROR: 下载失败 $url" >&2; exit 1; }
+        fetch "$url" "$dest" || { die "下载失败 $url"; }
         # sha1 校验：镜像侧发布 <archive>.sha1，取不到即失败而非跳过
-        fetch "$url.sha1" "$dest.sha1" || { echo "[qt-mirror] ERROR: 无法获取校验文件 $url.sha1" >&2; exit 1; }
+        fetch "$url.sha1" "$dest.sha1" || { die "无法获取校验文件 $url.sha1"; }
         local expect actual
         expect="$(awk '{print tolower($1)}' "$dest.sha1")"
         # macOS 只有 shasum（GNU coreutils 的 sha1sum 不在系统 PATH 里）
@@ -144,7 +162,7 @@ PY
             actual="$(sha1sum "$dest" | awk '{print $1}')"
         fi
         rm -f "$dest.sha1"
-        [ "$expect" = "$actual" ] || { echo "[qt-mirror] ERROR: SHA1 不匹配 $archive (期望 $expect, 实际 $actual)" >&2; exit 1; }
+        [ "$expect" = "$actual" ] || { die "SHA1 不匹配 $archive (期望 $expect, 实际 $actual)"; }
         mkdir -p "$target"
         # 7z 是原生程序：Git Bash 下 "-o/d/a/..." 这种以 '-' 开头的参数不会被 MSYS
         # 自动转成盘符路径，必须自己 cygpath 一下（Linux/macOS 上原样透传）。
@@ -163,6 +181,8 @@ echo "[qt-mirror] 版本     : $VERSION"
 echo "[qt-mirror] 安装根   : $OUTDIR"
 echo "[qt-mirror] 镜像     : $MIRROR"
 echo "[qt-mirror] 组件     : $COMPONENTS"
+echo "[qt-mirror] 系统     : $(uname -srm 2>/dev/null || echo unknown)"
+echo "[qt-mirror] 7z       : $SEVENZ"
 
 for c in $(echo "$COMPONENTS" | tr ',' ' '); do
     case "$c" in
@@ -171,14 +191,14 @@ for c in $(echo "$COMPONENTS" | tr ',' ' '); do
             install_group "$group" "qt.qt6.$NO_DOTS.android_arm64_v8a" \
                 "$OUTDIR/$VERSION/android_arm64_v8a"
             [ -f "$OUTDIR/$VERSION/android_arm64_v8a/bin/qt-cmake" ] \
-                || { echo "[qt-mirror] ERROR: 未找到 qt-cmake，Android kit 安装不完整" >&2; exit 1; }
+                || { die "未找到 qt-cmake，Android kit 安装不完整"; }
             ;;
         Multimedia)
             group="$MIRROR/all_os/android/qt6_$NO_DOTS/qt6_${NO_DOTS}_arm64_v8a"
             install_group "$group" "qt.qt6.$NO_DOTS.addons.qtmultimedia.android_arm64_v8a" \
                 "$OUTDIR/$VERSION/android_arm64_v8a"
             find "$OUTDIR/$VERSION/android_arm64_v8a" -name 'Qt6MultimediaConfig.cmake' | grep -q . \
-                || { echo "[qt-mirror] ERROR: 未找到 Qt6MultimediaConfig.cmake" >&2; exit 1; }
+                || { die "未找到 Qt6MultimediaConfig.cmake"; }
             ;;
         WebView)
             # 内置浏览器（QtWebView）Android 后端：C++ 模块 + 系统 WebView 桥接。
@@ -188,7 +208,7 @@ for c in $(echo "$COMPONENTS" | tr ',' ' '); do
             install_group "$group" "qt.qt6.$NO_DOTS.addons.qtwebview.android_arm64_v8a" \
                 "$OUTDIR/$VERSION/android_arm64_v8a"
             find "$OUTDIR/$VERSION/android_arm64_v8a" -name 'Qt6WebViewConfig.cmake' | grep -q . \
-                || { echo "[qt-mirror] ERROR: 未找到 Qt6WebViewConfig.cmake（内置浏览器将不可用）" >&2; exit 1; }
+                || { die "未找到 Qt6WebViewConfig.cmake（内置浏览器将不可用）"; }
             ;;
         HostLinux)
             # Android 交叉编译的 host kit（QT_HOST_PATH）。Qt 6.11 起基础桌面包在
@@ -198,8 +218,12 @@ for c in $(echo "$COMPONENTS" | tr ',' ' '); do
             group="$MIRROR/linux_x64/desktop/qt6_$NO_DOTS/qt6_${NO_DOTS}"
             install_group "$group" "qt.qt6.$NO_DOTS.linux_gcc_64" \
                 "$OUTDIR/$VERSION/gcc_64"
-            [ -f "$OUTDIR/$VERSION/gcc_64/bin/qmlcachegen" ] \
-                || { echo "[qt-mirror] ERROR: 未找到 qmlcachegen，host kit 安装不完整" >&2; exit 1; }
+            # Qt 6.11 的 Linux 包里 qmlcachegen 在 libexec/（bin/ 只有 qmltc），
+            # 6.8 及更早在 bin/：两个位置都认，避免按版本写死路径。
+            if [ ! -f "$OUTDIR/$VERSION/gcc_64/bin/qmlcachegen" ] \
+               && [ ! -f "$OUTDIR/$VERSION/gcc_64/libexec/qmlcachegen" ]; then
+                die "未找到 qmlcachegen（bin/ 与 libexec/ 都没有），host kit 安装不完整"
+            fi
             # 注：基础包不含 qtshadertools（qsb），交叉编译 QML 只需 qmlcachegen，
             # qsb 仅 Quick Compiler / 运行时着色器编译才用得到，本项目用不上。
             ;;
@@ -219,9 +243,9 @@ for c in $(echo "$COMPONENTS" | tr ',' ' '); do
             install_group "$group" "qt.qt6.$NO_DOTS.addons.qtshadertools.win64_mingw" \
                 "$OUTDIR/$VERSION/mingw_64"
             [ -f "$OUTDIR/$VERSION/mingw_64/bin/windeployqt.exe" ] \
-                || { echo "[qt-mirror] ERROR: 未找到 windeployqt.exe，Windows kit 不完整" >&2; exit 1; }
+                || { die "未找到 windeployqt.exe，Windows kit 不完整"; }
             find "$OUTDIR/$VERSION/mingw_64" -name 'Qt6MultimediaConfig.cmake' | grep -q . \
-                || { echo "[qt-mirror] ERROR: 未找到 Qt6MultimediaConfig.cmake" >&2; exit 1; }
+                || { die "未找到 Qt6MultimediaConfig.cmake"; }
             ;;
         DesktopLinux)
             # Linux 桌面 kit：解包目标 <ver>/gcc_64（与 Android 的 HostLinux 同目录规则）。
@@ -235,7 +259,7 @@ for c in $(echo "$COMPONENTS" | tr ',' ' '); do
             install_group "$group" "qt.qt6.$NO_DOTS.addons.qtshadertools.linux_gcc_64" \
                 "$OUTDIR/$VERSION/gcc_64"
             [ -x "$OUTDIR/$VERSION/gcc_64/bin/qmake" ] \
-                || { echo "[qt-mirror] ERROR: 未找到 qmake，Linux kit 安装不完整" >&2; exit 1; }
+                || { die "未找到 qmake，Linux kit 安装不完整"; }
             ;;
         DesktopMac)
             # macOS kit 解包目标固定为 <ver>/macos（clang_64 只是包名）。
@@ -247,9 +271,9 @@ for c in $(echo "$COMPONENTS" | tr ',' ' '); do
             install_group "$group" "qt.qt6.$NO_DOTS.addons.qtshadertools.clang_64" \
                 "$OUTDIR/$VERSION/macos"
             [ -x "$OUTDIR/$VERSION/macos/bin/macdeployqt" ] \
-                || { echo "[qt-mirror] ERROR: 未找到 macdeployqt，macOS kit 安装不完整" >&2; exit 1; }
+                || { die "未找到 macdeployqt，macOS kit 安装不完整"; }
             ;;
-        *) echo "[qt-mirror] ERROR: 未知组件 '$c'（支持: Android, Multimedia, WebView, HostLinux, DesktopWindows, DesktopLinux, DesktopMac）" >&2; exit 1 ;;
+        *) die "未知组件 '$c'（支持: Android, Multimedia, WebView, HostLinux, DesktopWindows, DesktopLinux, DesktopMac）" ;;
     esac
 done
 

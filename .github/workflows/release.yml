@@ -187,7 +187,7 @@ jobs:
           set -euo pipefail
           # 7z：Ubuntu 走 apt，macOS runner 自带 p7zip 但不一定有 7z 命令，故兜底 brew
           if ! command -v 7z >/dev/null 2>&1 && ! command -v 7za >/dev/null 2>&1 \
-             && [ ! -x "/c/Program Files/7-Zip/7z.exe" ]; then
+             && [ ! -f "/c/Program Files/7-Zip/7z.exe" ]; then
             if [ "$RUNNER_OS" = "Linux" ]; then
               sudo apt-get update -qq
               sudo apt-get install -y --no-install-recommends p7zip-full
@@ -244,7 +244,8 @@ jobs:
           fi
           cmake -S src -B build -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
-            $EXTRA 2>&1 | tee configure.log
+            $EXTRA 2>&1 | tee configure.log \
+            || { echo "::error::CMake 配置失败"; tail -30 configure.log | sed 's/^/::error::configure | /'; exit 1; }
 
       - name: Build
         shell: bash
@@ -253,7 +254,11 @@ jobs:
           if [ "${{ matrix.config.key }}" = "windows-x64" ]; then
             export PATH="$MINGW_BIN:$PATH"
           fi
-          cmake --build build --config Release --parallel 2>&1 | tee build.log
+          cmake --build build --config Release --parallel 2>&1 | tee build.log \
+            || { echo "::error::编译失败（下面是被转成 annotation 的关键错误行）"
+                 grep -n -E 'error:|Error [0-9]|undefined reference|No rule to make|ninja: build stopped|c\+\+: fatal|Killed' build.log \
+                   | tail -12 | sed 's/^/::error::/'
+                 exit 1; }
 
       # ---------- Windows：windeployqt（Qt 6 / MinGW 13.1） ----------
       - name: Deploy (Windows)
@@ -484,7 +489,11 @@ jobs:
           export QT_ANDROID="${{ runner.temp }}/Qt/$QT_VERSION/android_arm64_v8a"
           # 镜像脚本安装的 host kit 目录（6.11 起解包到 gcc_64 子目录）
           export QT_HOST="${{ runner.temp }}/Qt/$QT_VERSION/gcc_64"
-          test -f "$QT_HOST/bin/qmlcachegen" || { echo "::error::Qt host kit 未就位"; exit 1; }
+          # Qt 6.11 的 Linux 包里 qmlcachegen 在 libexec/（6.8 及更早在 bin/）
+          if [ ! -f "$QT_HOST/bin/qmlcachegen" ] && [ ! -f "$QT_HOST/libexec/qmlcachegen" ]; then
+            echo "::error::Qt host kit 未就位：找不到 qmlcachegen"
+            exit 1
+          fi
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/$ANDROID_NDK_VER"
           # BYD 车机特供变体：脚本内部切到 build/android_qt6_carcompat 并加
