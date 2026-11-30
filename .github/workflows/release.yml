@@ -223,7 +223,8 @@ jobs:
 
       # Qt 5.15.2 的官方 Linux 二进制依赖这些系统库；linuxdeployqt 解析 ldd 时也需要它们。
       # Qt 6.11 的 libQt6Multimedia 在 Linux 上链了 PulseAudio（pa_*@PULSE_0）与 ALSA，
-      # 缺 dev 包会在链接期报一堆 undefined reference，故这两个必须装。
+      # 缺 dev 包会在链接期报一堆 undefined reference；linuxdeploy-plugin-qt 扫描
+      # Qt xcb 平台插件的依赖时缺 libxcb-icccm.so.4 等会直接 ERROR 退出。
       - name: Install Linux runtime deps
         if: matrix.config.key == 'linux-x86_64'
         shell: bash
@@ -232,6 +233,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libgl1-mesa-dev libxkbcommon-x11-0 libxcb-xinerama0 libxcb-cursor0 \
             libpulse-dev libasound2-dev \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xkb1 libxcb-xfixes0 libxcb-sync1 libxcb-shm0 \
             desktop-file-utils patchelf file
 
       - name: Configure (CMake)
@@ -517,10 +520,13 @@ jobs:
           set -e
           if [ "$rc" -ne 0 ]; then
             echo "::error::Android 构建失败（exit $rc），关键错误行："
-            # 取最前面的编译错误（head 而不是 tail）：末尾只会剩下 gradle 的
-            # "What went wrong / Caused by"，真正的 error: 在更早的位置。
-            grep -n -E 'error:|fatal error|CMake Error|undefined reference|Caused by|What went wrong' android_build.log \
-              | head -14 | sed 's/^/::error::/' || true
+            # 1) 编译期错误（取最前面几条，尾部只剩 gradle 壳）
+            grep -n -E 'error:|fatal error|CMake Error|undefined reference' android_build.log \
+              | head -6 | sed 's/^/::error::/' || true
+            # 2) gradle 的真实原因在 "What went wrong" 之后（javac/AGP 报错形式，
+            #    不含 error: 字样），单独取它后面 8 行
+            awk '/\* What went wrong/{f=1} f{print; if(++c>=9) exit}' android_build.log \
+              | sed 's/^/::error::/' || true
             exit "$rc"
           fi
 
