@@ -90,7 +90,13 @@ cmake -S "%SRC%" -B "%ROOT%\build\android_qt6" -G Ninja ^
     -DANDROID_SDK_ROOT="%ANDROID_SDK_ROOT%" ^
     -DANDROID_NDK_ROOT="%ANDROID_NDK_ROOT%" || goto :fail
 echo [cmake] building APK
-cmake --build "%ROOT%\build\android_qt6" --target FuruiMusic_make_apk -j %NUMBER_OF_PROCESSORS% || goto :fail
+rem NDK clang peaks at 1-2 GB per translation unit; -j%NUMBER_OF_PROCESSORS% (24
+rem here) still dies with "LLVM ERROR: out of memory" plus "unable to remove file:
+rem Permission denied" on a 32 GB box. Cap it at 4 by default, override with
+rem FURUI_JOBS. Objects already built are reused, so a lower value only costs time.
+set "JOBS=4"
+if defined FURUI_JOBS set "JOBS=%FURUI_JOBS%"
+cmake --build "%ROOT%\build\android_qt6" --target FuruiMusic_make_apk -j %JOBS% || goto :fail
 rem The gradle daemon inherits the build pipe's stdout handle, so an external
 rem `| tail` never sees EOF and looks "stuck" (the APK is actually produced).
 rem Stop the daemon right after the build to release the handle.
