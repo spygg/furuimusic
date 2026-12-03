@@ -308,6 +308,8 @@ public:
     QString offlineCacheStatus() const;
     bool offlineCacheBusy() const;
     Q_INVOKABLE void cacheFavoritesNow();
+    // 歌单长按菜单：把这一个歌单整张缓存（任意歌单，不限收藏）
+    Q_INVOKABLE void cachePlaylistNow(const QString &playlistUid);
     Q_INVOKABLE void clearOfflineCache();
     QString customLocalDirectory() const;
     QString qrImagePath() const;

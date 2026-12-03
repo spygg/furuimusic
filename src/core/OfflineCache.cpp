@@ -351,6 +351,128 @@ void OfflineCache::clearEvicted()
     scheduleSave();
 }
 
+bool OfflineCache::enqueue(const Song &song, bool ignoreEvicted, bool front)
+{
+    if (!enabled()) return false;
+    // 本地文件本来就在盘上，再「缓存」一份纯属浪费空间
+    if (song.source == QLatin1String("local")) return false;
+    const QString uid = uidOf(song);
+    if (uid.isEmpty()) return false;
+    const auto it = m_entries.constFind(uid);
+    const bool haveAudio = it != m_entries.constEnd() && !it->file.isEmpty();
+    const bool haveLyric = it != m_entries.constEnd() && it->lrc;
+    const bool lyricTried = it != m_entries.constEnd() && it->lrcMiss;
+    // 音频和歌词都齐了才跳过；只有音频没词（或只有词没音频）都要补
+    if (haveAudio && (haveLyric || lyricTried)) return false;
+    if (!ignoreEvicted && m_evicted.contains(uid)) return false;
+    if (m_queued.contains(uid)) return false;
+    if (m_running && uid == m_currentUid) return false;   // 正在下的这首，别重复排
+    Task t;
+    t.song = song;
+    // front：刚播的这首歌插到队首。冷启动补历史会一次排几十首，
+    // 追加到队尾的话，用户正在听的这首要等半小时才轮到——毫无意义。
+    if (front) m_queue.prepend(t); else m_queue.enqueue(t);
+    m_queued.insert(uid);
+    // 手动点名要这个歌单：之前的淘汰记录作废，否则同一首永远排不进来
+    if (ignoreEvicted) m_evicted.remove(uid);
+    return true;
+}
+
+void OfflineCache::kickRound(int queued, const QString &label)
+{
+    if (queued <= 0) return;
+    if (m_running) {
+        // 已经在跑：按「已完成 + 正在下的这首 + 队列剩余」重算分母，
+        // 不要覆盖「正在缓存 x/y」这行实时状态。
+        // 用重算而不是累加：同一首可能被多轮重复排队（已在队列里的会被
+        // 去重掉），累加会让分母越滚越大，进度条永远到不了头。
+        m_total = m_done + 1 + m_queue.size();
+        return;
+    }
+    m_done = 0;
+    m_total = m_queue.size();
+    m_consecutiveFailures = 0;
+    m_lastError.clear();
+    Logger::write(QStringLiteral("I"),
+                  QStringLiteral("[离线缓存] %1 排队 %2 首（已缓存 %3 首）")
+                      .arg(label).arg(queued).arg(cachedCount()));
+    setStatus(QStringLiteral("准备缓存 %1 首%2…").arg(queued).arg(label));
+    step();
+}
+
+void OfflineCache::queueSong(const Song &song)
+{
+    // 懒缓存：只在「收藏里的歌真正播过一次」之后才下。第一遍本来就要走在线，
+    // 缓存帮不上忙；第二遍起才需要本地秒开。这样缓存集合天然等于「我会重播的歌」，
+    // 也不会为了几百首一年不听的歌白烧几个 GB 流量。
+    if (!enabled()) return;
+    if (!enqueue(song, false, true)) return;
+    Logger::write(QStringLiteral("I"),
+                  QStringLiteral("[离线缓存] 听过即缓存：%1 - %2").arg(song.title, song.artist));
+    kickRound(1, QStringLiteral("收藏歌曲"));
+}
+
+void OfflineCache::syncPlayedFavorites()
+{
+    if (!enabled()) {
+        setStatus(QStringLiteral("离线缓存已关闭"));
+        return;
+    }
+    if (busy()) return;   // 正在跑：等这一轮结束，下次再来补
+    Library *lib = Library::instance();
+    if (!lib) return;
+
+    // 历史表每首只留最近一次播放，取一个大上限就能覆盖长期用户
+    QSet<QString> played;
+    const QVector<Song> hist = lib->history(3000);
+    played.reserve(hist.size());
+    for (const Song &s : hist) {
+        const QString uid = uidOf(s);
+        if (!uid.isEmpty()) played.insert(uid);
+    }
+    if (played.isEmpty()) return;
+
+    QVector<Song> songs;
+    QSet<QString> seen;
+    for (const Playlist &p : lib->playlists(QStringLiteral("favorite"))) {
+        for (const Song &s : lib->playlistSongs(p.uid)) {
+            const QString uid = uidOf(s);
+            if (uid.isEmpty() || seen.contains(uid) || !played.contains(uid)) continue;
+            seen.insert(uid);
+            songs.append(s);
+            if (songs.size() >= kMaxQueue) break;
+        }
+        if (songs.size() >= kMaxQueue) break;
+    }
+
+    int queued = 0;
+    for (const Song &s : songs)
+        if (enqueue(s, false)) ++queued;
+    kickRound(queued, QStringLiteral("听过的收藏歌曲"));
+}
+
+void OfflineCache::queuePlaylist(const QString &playlistUid)
+{
+    if (!enabled()) {
+        setStatus(QStringLiteral("离线缓存已关闭"));
+        return;
+    }
+    Library *lib = Library::instance();
+    if (!lib || playlistUid.isEmpty()) return;
+
+    const QVector<Song> songs = lib->playlistSongs(playlistUid);
+    int queued = 0;
+    // 倒序插队：用户点名要这个歌单，就别让它排在「冷启动补历史」后面。
+    // 倒着 prepend 才能保持歌单原有顺序。
+    for (int i = songs.size() - 1; i >= 0; --i)
+        if (enqueue(songs.at(i), true, true)) ++queued;
+    if (queued == 0) {
+        setStatus(QStringLiteral("这个歌单已经全部在缓存里了"));
+        return;
+    }
+    kickRound(queued, QStringLiteral("歌单歌曲"));
+}
+
 void OfflineCache::syncFavorites()
 {
     if (!enabled()) {
@@ -375,22 +497,8 @@ void OfflineCache::syncFavorites()
     }
 
     int queued = 0;
-    for (const Song &s : songs) {
-        const QString uid = uidOf(s);
-        const auto it = m_entries.constFind(uid);
-        const bool haveAudio = it != m_entries.constEnd() && !it->file.isEmpty();
-        const bool haveLyric = it != m_entries.constEnd() && it->lrc;
-        const bool lyricTried = it != m_entries.constEnd() && it->lrcMiss;
-        // 音频和歌词都齐了才跳过；只有音频没词（或只有词没音频）都要补
-        if (haveAudio && (haveLyric || lyricTried)) continue;
-        if (m_evicted.contains(uid)) continue;   // 曾因超容量被清：别再自动重下
-        if (m_queued.contains(uid)) continue;
-        Task t;
-        t.song = s;
-        m_queue.enqueue(t);
-        m_queued.insert(uid);
-        ++queued;
-    }
+    for (const Song &s : songs)
+        if (enqueue(s, false)) ++queued;
 
     if (queued == 0) {
         if (cachedCount() > 0)
@@ -398,15 +506,7 @@ void OfflineCache::syncFavorites()
                           .arg(cachedCount()).arg(humanBytes(m_bytes)));
         return;
     }
-    m_done = 0;
-    m_total = queued;
-    m_consecutiveFailures = 0;
-    m_lastError.clear();
-    Logger::write(QStringLiteral("I"),
-                  QStringLiteral("[离线缓存] 收藏歌单排队 %1 首（已缓存 %2 首）")
-                      .arg(queued).arg(cachedCount()));
-    setStatus(QStringLiteral("准备缓存 %1 首收藏歌曲…").arg(queued));
-    step();
+    kickRound(queued, QStringLiteral("收藏歌曲"));
 }
 
 void OfflineCache::step()
@@ -453,7 +553,7 @@ void OfflineCache::step()
         if (m_consecutiveFailures >= kMaxConsecutiveFailures)
             setStatus(QStringLiteral("缓存中断：%1（可在设置页重试）").arg(m_lastError));
         else
-            setStatus(QStringLiteral("收藏歌单已缓存 %1 首 · %2").arg(cached).arg(humanBytes(m_bytes)));
+            setStatus(QStringLiteral("已缓存 %1 首 · %2").arg(cached).arg(humanBytes(m_bytes)));
         m_total = 0;
         m_done = 0;
         emit statsChanged();
@@ -463,6 +563,7 @@ void OfflineCache::step()
 void OfflineCache::startAudio(const Song &song)
 {
     const QString uid = uidOf(song);
+    m_currentUid = uid;
     m_running = true;
     m_stepToken++;
     const quint64 token = m_stepToken;
@@ -544,6 +645,7 @@ void OfflineCache::fetchLyric(const Song &song)
     const auto it = m_entries.constFind(uid);
     if (it != m_entries.constEnd() && (it->lrc || it->lrcMiss)) { finish(); return; }
 
+    m_currentUid = uid;
     m_stepToken++;
     const quint64 token = m_stepToken;
     const quint64 gen = m_gen;
@@ -575,6 +677,7 @@ void OfflineCache::finish()
 {
     ++m_done;
     m_running = false;
+    m_currentUid.clear();
     m_stepToken++;   // 作废本步的超时守卫
     emit statsChanged();
     QTimer::singleShot(150, this, [this] { step(); });
@@ -584,6 +687,7 @@ void OfflineCache::failTask(const QString &reason)
 {
     ++m_done;
     m_running = false;
+    m_currentUid.clear();
     m_stepToken++;
     m_lastError = reason;
     ++m_consecutiveFailures;

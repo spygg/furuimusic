@@ -47,6 +47,15 @@ public:
     // 都写进收藏歌单的缓存目录）
     void putLyrics(const QString &uid, const QString &lrc, const QString &trans);
 
+    // 播放时调用：这首歌在收藏里就排进队列（懒缓存——听过的才下）。
+    // 第一遍仍然走在线播放，第二遍起命中本地文件直接起播。
+    void queueSong(const Song &song);
+    // 启动/同步后调用：只补「收藏 ∩ 播放历史」，不再一次性把整个收藏铺满。
+    // 老版本升级上来的用户，之前听过的歌靠这一步补齐。
+    void syncPlayedFavorites();
+    // 手动全量：把指定歌单整张缓存（歌单长按菜单用）。
+    // 忽略「容量淘汰名单」——用户点名要这个歌单，就允许重下一轮。
+    void queuePlaylist(const QString &playlistUid);
     // 扫一遍收藏歌单，把缺失的排进后台队列。已在跑时忽略（下次同步再补）。
     // 超出容量被清掉的歌不会自动再排（见 m_evicted），否则大收藏量会无限循环下载。
     void syncFavorites();
@@ -91,6 +100,12 @@ private:
     void saveIndexNow();
     void setStatus(const QString &text);
 
+    // 入队公共逻辑：已缓存完整（音频+歌词，或歌词确认拿不到）就跳过。
+    // ignoreEvicted = true 用于手动全量缓存。
+    bool enqueue(const Song &song, bool ignoreEvicted, bool front = false);
+    // 队列有新任务时开一轮（已在跑就只加分母）
+    void kickRound(int queued, const QString &what);
+
     void step();
     void startAudio(const Song &song);
     void fetchLyric(const Song &song);
@@ -115,6 +130,7 @@ private:
     bool m_running = false;
     quint64 m_gen = 0;           // clearAll/cancel 递增，作废在途回调
     quint64 m_stepToken = 0;     // 单步超时守卫：迟到的超时不能打断下一首
+    QString m_currentUid;        // 正在处理的这首：播放时重复入队要去掉
     int m_done = 0;
     int m_total = 0;
     int m_consecutiveFailures = 0;

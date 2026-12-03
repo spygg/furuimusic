@@ -127,6 +127,8 @@ Item {
     property int selectedPlatform: 0
     // 点开歌单后显示曲目详情，空串表示停留在歌单列表
     property string openPlaylistTitle: ""
+    // 当前打开的歌单 uid：「缓存本歌单」按钮要用它
+    property string openPlaylistUid: ""
     // 点开「发现榜单」里的公开歌单后显示曲目详情
     property string discoveryTitle: ""
     // 歌单封面卡片墙 / 列表
@@ -355,6 +357,33 @@ Item {
             }
 
             Rectangle {
+                // 离线缓存：默认策略是「听过才缓存」，想真离线就对这个歌单点一次
+                Layout.fillWidth: true
+                Layout.preferredHeight: 36
+                radius: 8
+                color: cacheMa.containsMouse ? theme.cardHover : "transparent"
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: "缓存全部曲目"
+                    color: cText
+                    font.pixelSize: 13
+                }
+                MouseArea {
+                    id: cacheMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        playlistMenu.close()
+                        if (playlistMenu.menuUid.length === 0) return
+                        app.cachePlaylistNow(playlistMenu.menuUid)
+                    }
+                }
+            }
+
+            Rectangle {
                 // 本地自建歌单没有收藏概念，不显示这一项
                 visible: playlistMenu.canCollect
                 Layout.fillWidth: true
@@ -450,6 +479,7 @@ Item {
         detailTimeout.restart()
         app.loadPlaylist(uid)
         root.openPlaylistTitle = title
+        root.openPlaylistUid = uid
         // 本地缓存路径上结果已经就绪：跳到正在播放的那首（异步路径由 onSearchFinished 接力）
         Qt.callLater(root.locatePlayingInDetail)
     }
@@ -1335,6 +1365,39 @@ Item {
                                                               : "暂无曲目")
                                 color: cSub
                                 font.pixelSize: 12
+                            }
+                            // 缓存整个歌单：默认是「听过才缓存」，这里给一个把整张
+                            // 歌单一次性铺满的入口（出门/没网前用）。
+                            Rectangle {
+                                id: cachePlaylistBtn
+                                Layout.preferredWidth: cachePlaylistText.implicitWidth + 20
+                                Layout.preferredHeight: root.actionH
+                                radius: height / 2
+                                color: cachePlaylistMa.pressed ? root.cChipHover
+                                     : (cachePlaylistMa.containsMouse ? root.cChipHover : root.cChip)
+                                Behavior on color { ColorAnimation { duration: theme.durationFast } }
+                                Text {
+                                    id: cachePlaylistText
+                                    anchors.centerIn: parent
+                                    text: "缓存"
+                                    color: cSub
+                                    font.pixelSize: 12
+                                }
+                                MouseArea {
+                                    id: cachePlaylistMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    Accessible.name: "缓存本歌单的全部曲目"
+                                    onClicked: {
+                                        if (root.openPlaylistUid.length === 0) return
+                                        if (app.offlineCacheBusy) {
+                                            app.notify("正在缓存中，等这一轮跑完再点", "info")
+                                            return
+                                        }
+                                        app.cachePlaylistNow(root.openPlaylistUid)
+                                    }
+                                }
                             }
                             Item { Layout.fillWidth: true }
                         }

@@ -421,9 +421,10 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: "开启后把各平台「我喜欢的音乐」里的歌曲与歌词整首存到本机，下次播放直接从本地起播，"
-                      + "切歌不用等取链和缓冲；歌词也一起就位，不会出现歌响了词还在转圈。"
-                      + "只缓存收藏歌单，普通歌单/榜单/搜索不占空间；收藏很多时建议连 WiFi 让它跑完一轮。"
+                text: "默认「听过就缓存」：收藏里的歌播过一次，就把整首音频和歌词存到本机，"
+                      + "下次再听直接从本地起播，切歌不用等取链和缓冲；歌词一起就位，不会出现歌响了词还在转圈。"
+                      + "没听过的不会预先下载，不白烧流量。"
+                      + "想整个歌单都能离线听，在曲库里长按歌单封面，选「缓存全部曲目」。"
                 color: cSub
                 font.pixelSize: theme.fontSm
                 wrapMode: Text.Wrap
@@ -467,7 +468,7 @@ Item {
                     color: cPrimarySoft
                     Text {
                         anchors.centerIn: parent
-                        text: app.offlineCacheBusy ? "正在缓存…" : "立即缓存收藏歌单"
+                        text: app.offlineCacheBusy ? "正在缓存…" : "缓存全部收藏"
                         color: cPrimary
                         font.pixelSize: theme.fontSm
                     }

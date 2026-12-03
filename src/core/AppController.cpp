@@ -640,12 +640,13 @@ AppController::AppController(QObject *parent)
             [this](const QString &id, bool ok, const QString &msg) {
                 syncAccountModel();
                 emit syncFinished(id, ok, msg);
-                // 收藏歌单刚落库：延迟一点把没缓存的歌排进离线缓存队列。
+                // 收藏歌单刚落库：延迟一点补「听过的收藏歌」。
                 // 同步完的几秒内还在刷封面/歌词，抢带宽只会让首屏更慢。
+                // 只补听过的：全量铺满交给用户长按歌单手动点。
                 if (ok && OfflineCache::instance()->enabled()) {
                     QTimer::singleShot(4000, this, [this] {
                         if (OfflineCache::instance()->enabled())
-                            OfflineCache::instance()->syncFavorites();
+                            OfflineCache::instance()->syncPlayedFavorites();
                     });
                 }
             });
@@ -653,10 +654,12 @@ AppController::AppController(QObject *parent)
     // 缓存统计/进度：QML 侧统一挂在 app.offlineCacheXxx 上
     connect(OfflineCache::instance(), &OfflineCache::statsChanged,
             this, [this] { emit offlineCacheChanged(); });
-    // 冷启动补缓存：等启动续播/歌单刷新这一波网络过去再开始
+    // 冷启动补缓存：等启动续播/歌单刷新这一波网络过去再开始。
+    // 只补播放历史里出现过的收藏歌（老版本升上来的用户靠这步补齐），
+    // 不再一上来就把几百首收藏全排进队列。
     QTimer::singleShot(12000, this, [this] {
         if (OfflineCache::instance()->enabled() && onlineSourcesUnlocked())
-            OfflineCache::instance()->syncFavorites();
+            OfflineCache::instance()->syncPlayedFavorites();
     });
 
     connect(CustomSourceManager::instance(), &CustomSourceManager::changed,
@@ -918,7 +921,7 @@ void AppController::setOfflineCacheEnabled(bool on)
     emit settingsChanged();
     emit offlineCacheChanged();
     // 刚打开就补一轮：用户不需要再点一次「立即缓存」
-    if (on && onlineSourcesUnlocked()) OfflineCache::instance()->syncFavorites();
+    if (on && onlineSourcesUnlocked()) OfflineCache::instance()->syncPlayedFavorites();
 }
 
 int AppController::offlineCacheLimitMB() const
@@ -957,6 +960,28 @@ void AppController::cacheFavoritesNow()
         setOfflineCacheEnabled(true);
     else
         OfflineCache::instance()->syncFavorites();
+}
+
+void AppController::cachePlaylistNow(const QString &playlistUid)
+{
+    if (!onlineSourcesUnlocked()) {
+        emit notify(QStringLiteral("请先在设置页完成音源风险确认，再缓存歌单"),
+                    QStringLiteral("warning"));
+        return;
+    }
+    if (playlistUid.isEmpty()) return;
+    if (!offlineCacheEnabled()) {
+        // 直接写盘而不是走 setOfflineCacheEnabled：那个函数会顺手排一轮
+        // 「补历史」，用户点名缓存这个歌单，没必要先把别的歌排前面。
+        Settings::set(QStringLiteral("offlineCache"), true);
+        emit settingsChanged();
+        emit offlineCacheChanged();
+    }
+    OfflineCache::instance()->queuePlaylist(playlistUid);
+    emit offlineCacheChanged();
+    emit notify(QStringLiteral("已开始缓存这个歌单（%1）")
+                    .arg(OfflineCache::instance()->statusText()),
+                QStringLiteral("info"));
 }
 
 void AppController::clearOfflineCache()
@@ -1836,6 +1861,9 @@ void AppController::applyResolveResult(const Song &song, const Playable &p)
     SourceManager::instance()->promoteSource(song.source);
     PlayerController::instance()->playUrl(p.url, p.headers);
     Library::instance()->addHistory(song);
+    // 听过就缓存：收藏里的歌播过一次之后才下到本地，下一遍直接起播
+    if (song.uid.isEmpty() == false && Library::instance()->isFavorite(song.uid))
+        OfflineCache::instance()->queueSong(song);
     setStatus(p.substituted ? p.message : QStringLiteral("正在播放：%1 - %2").arg(song.title, song.artist));
     if (p.substituted) emit substituteInfo(p.message);
     emit playerChanged();
@@ -2061,6 +2089,8 @@ void AppController::startAlternateFallback(const Song &song, qint64 failedPos, c
                 d->inFallback = false;
                 PlayerController::instance()->playUrl(r.url, r.headers, failedPos);
                 Library::instance()->addHistory(song);
+                if (!song.uid.isEmpty() && Library::instance()->isFavorite(song.uid))
+                    OfflineCache::instance()->queueSong(song);
                 setStatus(r.message.isEmpty()
                               ? QStringLiteral("正在播放：%1 - %2").arg(song.title, song.artist)
                               : r.message);
