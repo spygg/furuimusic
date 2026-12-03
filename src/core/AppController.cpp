@@ -32,6 +32,7 @@
 #include "HttpClient.h"
 #include "Library.h"
 #include "Logger.h"
+#include "OfflineCache.h"
 #include "OpenApiServer.h"
 #include "Pinyin.h"
 #include "PlayerController.h"
@@ -639,7 +640,24 @@ AppController::AppController(QObject *parent)
             [this](const QString &id, bool ok, const QString &msg) {
                 syncAccountModel();
                 emit syncFinished(id, ok, msg);
+                // 收藏歌单刚落库：延迟一点把没缓存的歌排进离线缓存队列。
+                // 同步完的几秒内还在刷封面/歌词，抢带宽只会让首屏更慢。
+                if (ok && OfflineCache::instance()->enabled()) {
+                    QTimer::singleShot(4000, this, [this] {
+                        if (OfflineCache::instance()->enabled())
+                            OfflineCache::instance()->syncFavorites();
+                    });
+                }
             });
+
+    // 缓存统计/进度：QML 侧统一挂在 app.offlineCacheXxx 上
+    connect(OfflineCache::instance(), &OfflineCache::statsChanged,
+            this, [this] { emit offlineCacheChanged(); });
+    // 冷启动补缓存：等启动续播/歌单刷新这一波网络过去再开始
+    QTimer::singleShot(12000, this, [this] {
+        if (OfflineCache::instance()->enabled() && onlineSourcesUnlocked())
+            OfflineCache::instance()->syncFavorites();
+    });
 
     connect(CustomSourceManager::instance(), &CustomSourceManager::changed,
             this, [this] { syncCustomModel(); });
@@ -889,6 +907,65 @@ QString AppController::accountApiBase() const
 { return Settings::string(QStringLiteral("accountApiBase")); }
 bool AppController::onlineSourcesUnlocked() const
 { return Settings::get(QStringLiteral("onlineSourcesUnlocked")).toBool(); }
+
+// ---- 收藏歌单离线缓存 ----
+bool AppController::offlineCacheEnabled() const
+{ return OfflineCache::instance()->enabled(); }
+
+void AppController::setOfflineCacheEnabled(bool on)
+{
+    Settings::set(QStringLiteral("offlineCache"), on);
+    emit settingsChanged();
+    emit offlineCacheChanged();
+    // 刚打开就补一轮：用户不需要再点一次「立即缓存」
+    if (on && onlineSourcesUnlocked()) OfflineCache::instance()->syncFavorites();
+}
+
+int AppController::offlineCacheLimitMB() const
+{ return static_cast<int>(OfflineCache::instance()->limitBytes() / (1024 * 1024)); }
+
+void AppController::setOfflineCacheLimitMB(int mb)
+{
+    if (mb < 128) mb = 128;
+    Settings::set(QStringLiteral("offlineCacheLimitMB"), mb);
+    emit settingsChanged();
+    emit offlineCacheChanged();
+}
+
+int AppController::offlineCachedCount() const
+{ return OfflineCache::instance()->cachedCount(); }
+
+QString AppController::offlineCacheSizeText() const
+{ return OfflineCache::instance()->sizeText(); }
+
+QString AppController::offlineCacheStatus() const
+{ return OfflineCache::instance()->statusText(); }
+
+bool AppController::offlineCacheBusy() const
+{ return OfflineCache::instance()->busy(); }
+
+void AppController::cacheFavoritesNow()
+{
+    if (!onlineSourcesUnlocked()) {
+        emit notify(QStringLiteral("请先在设置页完成音源风险确认，再缓存收藏歌单"),
+                    QStringLiteral("warning"));
+        return;
+    }
+    // 手动 = 用户明确要再来一轮：允许重新尝试此前因容量被清掉的歌
+    OfflineCache::instance()->clearEvicted();
+    if (!offlineCacheEnabled())
+        setOfflineCacheEnabled(true);
+    else
+        OfflineCache::instance()->syncFavorites();
+}
+
+void AppController::clearOfflineCache()
+{
+    OfflineCache::instance()->clearAll();
+    emit offlineCacheChanged();
+    emit notify(QStringLiteral("已清空收藏歌单的离线缓存"), QStringLiteral("info"));
+}
+
 void AppController::setAccountApiBase(const QString &value)
 { setSetting(QStringLiteral("accountApiBase"), value.trimmed()); }
 QString AppController::accountApiStatus(const QString &sourceId) const
@@ -1597,25 +1674,82 @@ void AppController::resolveAndPlay(const Song &song)
     m_commentPage = 1;
     m_commentTotal = -1;
     emit commentsChanged();
+
+    const QString key = preloadKey(song, d->quality);
+    const quint64 lyricGeneration = ++d->lyricGen;
+
+    // 收藏歌单命中本地缓存：直接本地起播，跳过「解析地址」这一步。
+    // resolveGen/fallbackGen 已经在上面递增过，上一首在途的取链/换源回调
+    // 到这里已经失效，不会被迟到的结果把播放地址抢回去。
+    const QString offlineUid = song.uid.isEmpty()
+        ? song.source + QLatin1Char(':') + song.sourceId : song.uid;
+    if (song.playable && !offlineUid.isEmpty()) {
+        const QString cachedFile = OfflineCache::instance()->audioPath(offlineUid);
+        if (!cachedFile.isEmpty()) {
+            // 歌词必须在这里一起处理：命中路径会跳过下面整段取词逻辑，
+            // 不显式 setLyrics 的话界面会留着上一首的词（或一直「暂无歌词」）。
+            // 缓存里有就用缓存，没有就先清空再按正常链路补一次。
+            QString cachedLrc;
+            QString cachedTrans;
+            if (OfflineCache::instance()->lyrics(offlineUid, &cachedLrc, &cachedTrans)) {
+                PlayerController::instance()->setLyrics(cachedLrc, cachedTrans);
+            } else {
+                PlayerController::instance()->setLyrics(QString(), QString());
+                SourceManager::instance()->lyric(song, [this, key, offlineUid, lyricGeneration](
+                                                            const QString &lrc, const QString &trans) {
+                    if (lyricGeneration != d->lyricGen) return;
+                    if (d->preloadedLyrics.size() >= 64) d->preloadedLyrics.clear();
+                    d->preloadedLyrics.insert(key, qMakePair(lrc, trans));
+                    OfflineCache::instance()->putLyrics(offlineUid, lrc, trans);
+                    PlayerController::instance()->setLyrics(lrc, trans);
+                });
+            }
+            // 本地文件没有防盗链头，也不需要「成功源置顶」：这是一次纯本地播放，
+            // 不能算作某个音源取链成功而影响后续排序
+            d->lastResolvedUrl = QUrl::fromLocalFile(cachedFile).toString();
+            d->lastPlayableHeaders.clear();
+            d->pendingEngine.clear();
+            d->pendingKey.clear();
+            d->playingEngine.clear();
+            d->playingKey.clear();
+            d->playingProviderSource.clear();
+            d->substituteBadge.clear();
+            d->currentSourceLabel = SourceConfig::instance()->nameOf(song.source);
+            PlayerController::instance()->playUrl(QUrl::fromLocalFile(cachedFile), QVariantMap());
+            Library::instance()->addHistory(song);
+            setStatus(QStringLiteral("正在播放（离线缓存）：%1 - %2").arg(song.title, song.artist));
+            emit playerChanged();
+            return;
+        }
+    }
+
     setStatus(QStringLiteral("正在解析「%1」的播放地址…").arg(song.title));
 
     // 歌词/封面在「切歌」这一刻就开始取，不等播放地址解析结果。
     // 原来这段写在 p.ok 分支里：VIP 歌曲取链失败直接 return，歌词请求根本
     // 没发出，界面就一直停在「暂无歌词」，封面也只剩占位图。
-    const QString key = preloadKey(song, d->quality);
-    const quint64 lyricGeneration = ++d->lyricGen;
     const auto cachedLyrics = d->preloadedLyrics.constFind(key);
     if (cachedLyrics != d->preloadedLyrics.constEnd()) {
         // 上一首播放时已预取过歌词：直接上屏，不再发一轮 lyric 请求
         PlayerController::instance()->setLyrics(cachedLyrics->first, cachedLyrics->second);
     } else {
-        SourceManager::instance()->lyric(song, [this, key, lyricGeneration](const QString &lrc,
-                                                                              const QString &trans) {
-            if (lyricGeneration != d->lyricGen) return;   // 已切歌，迟到结果丢弃
-            if (d->preloadedLyrics.size() >= 64) d->preloadedLyrics.clear();
-            d->preloadedLyrics.insert(key, qMakePair(lrc, trans));
-            PlayerController::instance()->setLyrics(lrc, trans);
-        });
+        QString offlineLrc;
+        QString offlineTrans;
+        if (OfflineCache::instance()->lyrics(offlineUid, &offlineLrc, &offlineTrans)) {
+            // 收藏歌单连歌词也缓存过：切歌时歌词与音频一起就位，不用再等接口
+            PlayerController::instance()->setLyrics(offlineLrc, offlineTrans);
+        } else {
+            SourceManager::instance()->lyric(song, [this, key, lyricGeneration, offlineUid](
+                                                        const QString &lrc, const QString &trans) {
+                if (lyricGeneration != d->lyricGen) return;   // 已切歌，迟到结果丢弃
+                if (d->preloadedLyrics.size() >= 64) d->preloadedLyrics.clear();
+                d->preloadedLyrics.insert(key, qMakePair(lrc, trans));
+                // 这首歌在收藏歌单缓存索引里的话，顺手把词存下来（下次直接上屏；
+                // 不在索引里的歌不会被写进收藏缓存目录）
+                OfflineCache::instance()->putLyrics(offlineUid, lrc, trans);
+                PlayerController::instance()->setLyrics(lrc, trans);
+            });
+        }
     }
 
     const quint64 coverGeneration = ++d->coverGen;
@@ -1740,18 +1874,30 @@ void AppController::preloadNext()
 void AppController::preloadSong(const Song &song)
 {
     if (song.title.isEmpty()) return;
+    const QString offlineUid = song.uid.isEmpty()
+        ? song.source + QLatin1Char(':') + song.sourceId : song.uid;
+    // 已进离线缓存：真正播的时候直接读本地文件，预取直链和歌词都是白费流量
+    if (!offlineUid.isEmpty() && OfflineCache::instance()->hasAudio(offlineUid))
+        return;
     const QString key = preloadKey(song, d->quality);
     if (d->preloading.contains(key)) return;
     d->preloading.insert(key);
 
     const quint64 gen = d->preloadGen;
     if (!d->preloadedLyrics.contains(key)) {
-        SourceManager::instance()->lyric(song, [this, key, gen](const QString &lrc,
-                                                                const QString &trans) {
-            if (gen != d->preloadGen) return;
-            if (d->preloadedLyrics.size() >= 64) d->preloadedLyrics.clear();
-            d->preloadedLyrics.insert(key, qMakePair(lrc, trans));
-        });
+        QString offlineLrc;
+        QString offlineTrans;
+        if (!offlineUid.isEmpty()
+            && OfflineCache::instance()->lyrics(offlineUid, &offlineLrc, &offlineTrans)) {
+            d->preloadedLyrics.insert(key, qMakePair(offlineLrc, offlineTrans));
+        } else {
+            SourceManager::instance()->lyric(song, [this, key, gen](const QString &lrc,
+                                                                    const QString &trans) {
+                if (gen != d->preloadGen) return;
+                if (d->preloadedLyrics.size() >= 64) d->preloadedLyrics.clear();
+                d->preloadedLyrics.insert(key, qMakePair(lrc, trans));
+            });
+        }
     }
     // quiet=true：预取早于真正播放，不能提前给音源降权/记「需要替代」
     SourceManager::instance()->resolve(song, d->quality, [this, key, song, gen](const Playable &p) {

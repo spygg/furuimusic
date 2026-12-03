@@ -18,6 +18,8 @@ Item {
     readonly property color cPrimaryHover: Qt.lighter(theme.accent, 1.1)
 
     readonly property var qualityKeys: ["standard", "high", "lossless", "hires"]
+    // 离线缓存容量档位（MB）：与后端 Settings 的 offlineCacheLimitMB 对应
+    readonly property var offlineLimitSizes: [1024, 2048, 4096, 8192]
     // 取链顺序：与后端 Settings 的 sourceFirst 取值一一对应（旧值 platform 已下线）
     readonly property var sourceFirstKeys: ["vip", "custom"]
     // 响应式左右留白
@@ -402,6 +404,98 @@ Item {
             }
 
             // 前台播放时自动屏幕常亮，不再暴露开关
+
+            // ---- 收藏歌单离线缓存 ----
+            // 只针对各平台「我喜欢的音乐」：整首音频 + 歌词落本机，播放直接本地起播。
+            // 不放「全部歌单」的选项：普通歌单几十上百首，缓存一次能把手机塞满，
+            // 而收藏才是用户反复听、最在意切歌速度的那一档。
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text { Layout.fillWidth: true; text: "收藏歌单离线缓存"; color: cText; font.pixelSize: 13 }
+                Switch {
+                    checked: app.offlineCacheEnabled
+                    onToggled: app.offlineCacheEnabled = checked
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "开启后把各平台「我喜欢的音乐」里的歌曲与歌词整首存到本机，下次播放直接从本地起播，"
+                      + "切歌不用等取链和缓冲；歌词也一起就位，不会出现歌响了词还在转圈。"
+                      + "只缓存收藏歌单，普通歌单/榜单/搜索不占空间；收藏很多时建议连 WiFi 让它跑完一轮。"
+                color: cSub
+                font.pixelSize: theme.fontSm
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: app.offlineCacheStatus
+                    color: app.offlineCacheBusy ? cPrimary : cSub
+                    font.pixelSize: theme.fontSm
+                    elide: Text.ElideRight
+                }
+                ComboBox {
+                    id: offlineLimitCombo
+                    Layout.preferredWidth: 108
+                    Layout.preferredHeight: theme.touchMin
+                    model: ["1 GB", "2 GB", "4 GB", "8 GB"]
+                    currentIndex: Math.max(0, root.offlineLimitSizes.indexOf(app.offlineCacheLimitMB))
+                    background: Rectangle { color: cCard; radius: 6; border.color: cLine }
+                    contentItem: Text {
+                        text: offlineLimitCombo.displayText
+                        color: cText
+                        font.pixelSize: 13
+                        leftPadding: 8
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onActivated: app.offlineCacheLimitMB = root.offlineLimitSizes[index]
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Rectangle {
+                    Layout.preferredHeight: theme.touchMin
+                    Layout.preferredWidth: 148
+                    radius: 6
+                    color: cPrimarySoft
+                    Text {
+                        anchors.centerIn: parent
+                        text: app.offlineCacheBusy ? "正在缓存…" : "立即缓存收藏歌单"
+                        color: cPrimary
+                        font.pixelSize: theme.fontSm
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (app.offlineCacheBusy) {
+                                app.notify("正在缓存中，等这一轮跑完再点", "info")
+                                return
+                            }
+                            app.cacheFavoritesNow()
+                        }
+                    }
+                }
+                Rectangle {
+                    Layout.preferredHeight: theme.touchMin
+                    Layout.preferredWidth: 72
+                    radius: 6
+                    color: cLine
+                    Text { anchors.centerIn: parent; text: "清理"; color: cText; font.pixelSize: theme.fontSm }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: app.clearOfflineCache()
+                    }
+                }
+                Item { Layout.fillWidth: true }
+            }
+
 
             RowLayout {
                 Layout.fillWidth: true

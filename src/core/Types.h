@@ -123,6 +123,16 @@ bool isLyricsUsable(const QString &text);
 // 从 "a=1; b=2" 形式的 Cookie 串里按候选名（忽略大小写）取第一个非空值
 QString cookieValue(const QString &cookie, const QStringList &names);
 
+// 音频缓存的两件共用小事（播放兜底下载与收藏歌单离线缓存都要用同一套判断，
+// 分开实现过一次就会出现「缓存文件能被这条路径认、不能被那条认」）：
+// audioSuffixFor —— 从直链路径推断音频扩展名，未知一律按 mp3（FFmpeg 靠嗅探，
+//   后缀只是给本地播放器和文件管理器看的）。
+// looksLikeAudioFile —— 防盗链过期时 CDN 常回 200 + HTML/JSON 错误页，size>0
+//   不代表是音频；读文件头识别常见音频魔数，命中已知坏内容直接拒绝，其余
+//   exotic 格式按疑似音频放行，避免误杀。
+QString audioSuffixFor(const QUrl &url);
+bool looksLikeAudioFile(const QString &path);
+
 } // namespace Furui
 
 Q_DECLARE_METATYPE(Furui::Song)

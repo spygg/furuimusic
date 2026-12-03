@@ -209,6 +209,13 @@ class AppController : public QObject {
     // 在线解析音源（pdone/lx-music-source 仓库自动发现）默认不初始化：
     // 需在设置页 scriptUrlField 输入「我自己承担后果」并连点「导入」确认后才放开
     Q_PROPERTY(bool onlineSourcesUnlocked READ onlineSourcesUnlocked NOTIFY onlineSourcesUnlockedChanged)
+    // 收藏歌单离线缓存：开关 / 容量上限 / 统计 / 进度
+    Q_PROPERTY(bool offlineCacheEnabled READ offlineCacheEnabled WRITE setOfflineCacheEnabled NOTIFY offlineCacheChanged)
+    Q_PROPERTY(int offlineCacheLimitMB READ offlineCacheLimitMB WRITE setOfflineCacheLimitMB NOTIFY offlineCacheChanged)
+    Q_PROPERTY(int offlineCachedCount READ offlineCachedCount NOTIFY offlineCacheChanged)
+    Q_PROPERTY(QString offlineCacheSizeText READ offlineCacheSizeText NOTIFY offlineCacheChanged)
+    Q_PROPERTY(QString offlineCacheStatus READ offlineCacheStatus NOTIFY offlineCacheChanged)
+    Q_PROPERTY(bool offlineCacheBusy READ offlineCacheBusy NOTIFY offlineCacheChanged)
     // ---- MV 榜单 / 播放上下文 ----
     // 榜单是扁平的 QVariantList（id/title/artist/cover/playCount/duration/source），
     // GridView 直接拿它当 model；播放上下文只记索引，切上下曲由 C++ 重新解析地址
@@ -289,6 +296,19 @@ public:
     QStringList customSourceNames() const;
     QVariantList scriptSources() const;
     bool onlineSourcesUnlocked() const;
+    // ---- 收藏歌单离线缓存 ----
+    // 只缓存各平台「我喜欢的音乐」（Playlist::type == favorite）的音频与歌词：
+    // 命中本地文件时直接起播，不再走取链与 CDN 首包。
+    bool offlineCacheEnabled() const;
+    void setOfflineCacheEnabled(bool on);
+    int offlineCacheLimitMB() const;
+    void setOfflineCacheLimitMB(int mb);
+    int offlineCachedCount() const;
+    QString offlineCacheSizeText() const;
+    QString offlineCacheStatus() const;
+    bool offlineCacheBusy() const;
+    Q_INVOKABLE void cacheFavoritesNow();
+    Q_INVOKABLE void clearOfflineCache();
     QString customLocalDirectory() const;
     QString qrImagePath() const;
     QString qrHint() const;
@@ -467,6 +487,7 @@ signals:
     void customSourcesChanged();
     void scriptSourcesChanged();
     void onlineSourcesUnlockedChanged();
+    void offlineCacheChanged();
     void scriptSourceMessage(const QString &id, bool ok, const QString &message);
     void searchStarted();
     // kind: "song"（歌曲结果）/ "playlist"（歌单结果）/ ""（打开歌单、榜单等）；

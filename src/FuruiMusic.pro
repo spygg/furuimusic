@@ -41,6 +41,7 @@ CORE_HEADERS += \
     core/UpdateChecker.h \
     core/SourceConfig.h \
     core/Library.h \
+    core/OfflineCache.h \
     core/MusicSource.h \
     core/CustomSource.h \
     core/ScriptEngine.h \
@@ -70,6 +71,7 @@ CORE_SOURCES += \
     core/UpdateChecker.cpp \
     core/SourceConfig.cpp \
     core/Library.cpp \
+    core/OfflineCache.cpp \
     core/MusicSource.cpp \
     core/CustomSource.cpp \
     core/ScriptEngine.cpp \

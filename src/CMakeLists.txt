@@ -130,6 +130,7 @@ set(CORE_FILES
     core/UpdatePackage.h core/UpdateChecker.h core/UpdateChecker.cpp
     core/SourceConfig.h core/SourceConfig.cpp
     core/Library.h core/Library.cpp
+    core/OfflineCache.h core/OfflineCache.cpp
     core/MusicSource.h core/MusicSource.cpp
     core/CustomSource.h core/CustomSource.cpp
     core/ScriptEngine.h core/ScriptEngine.cpp

@@ -1,6 +1,8 @@
 #include "core/QtCompat.h"
 #include "Types.h"
 
+#include <QFile>
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QTextStream>
 #include <algorithm>
@@ -187,6 +189,39 @@ QString cookieValue(const QString &cookie, const QStringList &names)
             if (name.compare(key, Qt::CaseInsensitive) == 0) return value;
     }
     return QString();
+}
+
+QString audioSuffixFor(const QUrl &url)
+{
+    static const QStringList known = {QStringLiteral("mp3"), QStringLiteral("flac"),
+                                      QStringLiteral("m4a"), QStringLiteral("aac"),
+                                      QStringLiteral("ogg"), QStringLiteral("opus"),
+                                      QStringLiteral("wav"), QStringLiteral("wma")};
+    const QString suffix = QFileInfo(url.path()).suffix().toLower();
+    return known.contains(suffix) ? suffix : QStringLiteral("mp3");
+}
+
+bool looksLikeAudioFile(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QByteArray head = f.read(16);
+    f.close();
+    if (head.size() < 4) return false;
+    const unsigned char b0 = static_cast<unsigned char>(head.at(0));
+    const unsigned char b1 = static_cast<unsigned char>(head.at(1));
+    if (head.startsWith("ID3")) return true;                       // MP3 (ID3v2)
+    if (b0 == 0xFF && (b1 & 0xE0) == 0xE0) return true;            // MP3/AAC 帧同步 (ADTS/ADIF 前导)
+    if (head.startsWith("fLaC") || head.startsWith("OggS") ||
+        head.startsWith("RIFF") || head.startsWith("MAC "))        // FLAC / OGG / WAV / APE
+        return true;
+    if (head.mid(4, 4) == "ftyp") return true;                     // MP4 / M4A
+    // 明确的坏内容：HTML 错误页 / JSON 报错 / 文本 403 页
+    if (head.startsWith("<") || head.startsWith("{") ||
+        head.startsWith("%PDF") || head.startsWith("GIF8") ||
+        head.startsWith("\x89PNG"))
+        return false;
+    return true;
 }
 
 } // namespace Furui
