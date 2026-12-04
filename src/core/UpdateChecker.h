@@ -113,6 +113,16 @@ private:
     void downloadNextCandidate(bool previousFailed);
     QString targetPath() const;
 
+    // —— 后台保活 / 后台停滞不误判 ——
+    // 切后台不取消下载；被系统冻结导致超时按「暂停」处理，回前台再续当前线路，
+    // 而不是把线路判死、白丢已下载数据。
+    void onApplicationStateChanged(Qt::ApplicationState state);
+    void pauseForBackground(const QString &why);
+    // 前台服务（dataSync）+ WakeLock，仅 Android；桌面空实现
+    void startKeepAlive();
+    void updateKeepAliveProgress();
+    void stopKeepAlive();
+
     QString m_remoteVersion;
     QString m_changelog;
     QVariantList m_history;
@@ -135,6 +145,10 @@ private:
     bool m_checking = false;
     bool m_downloading = false;
     bool m_verifying = false;
+    // 后台停滞：已暂停等回前台；前台服务/WakeLock 是否已持有
+    bool m_paused = false;
+    bool m_appActive = true;
+    bool m_keepAlive = false;
     int m_progress = 0;
     QString m_downloadedPath;
     QString m_lastResult;

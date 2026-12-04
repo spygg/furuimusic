@@ -22,6 +22,9 @@
          Android 13 起通知需要 POST_NOTIFICATIONS（运行时权限，启动时向用户申请） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- 升级包下载的前台服务（dataSync）：切后台/锁屏时不被系统冻结，下载不会停在
+         半路；Android 14（targetSdk 34）必须声明类型权限，否则 startForeground 抛异常。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Android 9- 复制到公共 Download 需要写外部存储；API 29+ 走 MediaStore 不需要，
          用 maxSdkVersion 限定，避免 Android 10+ 上拿到无意义的权限 -->
@@ -91,6 +94,13 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <!-- 升级下载前台服务：切后台/锁屏时不让系统冻结进程与网络，配合
+             PARTIAL_WAKE_LOCK 保证下载跑完；结束/失败/取消即 stopSelf。 -->
+        <service
+            android:name="cn.furui.music.UpdateService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- 车机语音助手常把「下一首/上一首」转成 MEDIA_BUTTON 广播（而不是调用
              MediaSession transport controls）。没有它时仅在 App 前台才能响应语音。 -->

@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QProcess>
@@ -56,6 +57,48 @@ struct UpdateVerification {
 };
 
 namespace {
+
+#if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+constexpr const char *kUpdateServiceClass = "cn/furui/music/UpdateService";
+
+// 升级下载的前台服务（dataSync）+ WakeLock：点完下载就切后台/锁屏时，
+// 没有前台服务的后台进程会被 ColorOS 之类冻结，下载停在原地直到超时失败。
+void keepAliveBegin(const QString &text, int percent)
+{
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid())
+        return;
+    const QJniObject jText = QJniObject::fromString(text);
+    QJniEnvironment env;
+    QJniObject::callStaticMethod<void>(kUpdateServiceClass, "start",
+                                       "(Landroid/content/Context;Ljava/lang/String;I)V",
+                                       context.object(), jText.object(), jint(percent));
+    if (env.checkAndClearExceptions())
+        qWarning() << "[更新下载] 启动下载前台服务失败";
+}
+
+void keepAliveStatus(const QString &text, int percent)
+{
+    const QJniObject jText = QJniObject::fromString(text);
+    QJniEnvironment env;
+    QJniObject::callStaticMethod<void>(kUpdateServiceClass, "setStatus",
+                                       "(Ljava/lang/String;I)V", jText.object(), jint(percent));
+    if (env.checkAndClearExceptions())
+        qWarning() << "[更新下载] 更新下载通知失败";
+}
+
+void keepAliveEnd()
+{
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid())
+        return;
+    QJniEnvironment env;
+    QJniObject::callStaticMethod<void>(kUpdateServiceClass, "stop",
+                                       "(Landroid/content/Context;)V", context.object());
+    if (env.checkAndClearExceptions())
+        qWarning() << "[更新下载] 停止下载前台服务失败";
+}
+#endif
 
 class PackageVerifier : public QObject {
     Q_OBJECT
@@ -476,6 +519,13 @@ UpdateChecker *UpdateChecker::instance()
 UpdateChecker::UpdateChecker(QObject *parent)
     : QObject(parent)
 {
+    // 前后台切换只在这里被「看见」：切后台不取消下载（前台服务保活），
+    // 真被冻结导致超时时按暂停处理，回前台接着下当前这条线路。
+    if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        m_appActive = app->applicationState() == Qt::ApplicationActive;
+        connect(app, &QGuiApplication::applicationStateChanged, this,
+                &UpdateChecker::onApplicationStateChanged);
+    }
 }
 
 UpdateChecker::~UpdateChecker()
@@ -836,11 +886,22 @@ void UpdateChecker::startDownload(const QString &urlString, quint64 gen)
     }
     const QString path = targetPath();
     Logger::write(QStringLiteral("I"), QStringLiteral("[更新下载] 使用线路: %1").arg(urlString));
+    // 从这里起挂前台服务 + WakeLock：用户点完下载常常立刻切后台/锁屏，
+    // 没有前台服务会被系统冻结（超时→误判线路失败→丢进度）
+    m_paused = false;
+    startKeepAlive();
     // APK/zip 体积大且用户网络可能较慢：超时放宽到 30 分钟（HttpClient 的超时是整请求硬超时）
     m_downloadReply = HttpClient::instance()->download(url, QVariantMap(), path,
                                      [this, path, gen](bool ok, const QString &error) {
         if (gen != m_downloadGen) return;   // 「重新下载」已开启新请求，丢弃旧结果
         if (!ok) {
+#if defined(Q_OS_ANDROID)
+            // 后台被冻结/限速导致的超时说明不了线路好坏：暂停等回前台，别把镜像烧完
+            if (!m_appActive) {
+                pauseForBackground(error);
+                return;
+            }
+#endif
             Logger::write(QStringLiteral("W"),
                           QStringLiteral("[更新下载] 线路失败: %1，尝试下一条").arg(error));
             downloadNextCandidate(true);
@@ -848,9 +909,11 @@ void UpdateChecker::startDownload(const QString &urlString, quint64 gen)
         }
         verifyPackage(path, gen, [this, path] {
             m_downloading = false;
+            m_paused = false;
             m_progress = 100;
             m_downloadedPath = path;
             m_lastResult = QStringLiteral("更新包已通过 SHA-256 校验");
+            stopKeepAlive();
             emit stateChanged();
             emit downloadFinished(path);
         });
@@ -860,6 +923,7 @@ void UpdateChecker::startDownload(const QString &urlString, quint64 gen)
         if (p != m_progress) {
             m_progress = p;
             emit stateChanged();
+            updateKeepAliveProgress();
         }
     });
 }
@@ -878,8 +942,80 @@ void UpdateChecker::downloadNextCandidate(bool previousFailed)
     m_downloading = false;
     m_progress = 0;
     m_downloadedPath.clear();
+    stopKeepAlive();
     emit stateChanged();
     emit downloadFailed(QStringLiteral("所有下载线路均失败，请检查网络后重试"));
+}
+
+// —— 后台保活 / 后台停滞不误判 ——
+
+void UpdateChecker::onApplicationStateChanged(Qt::ApplicationState state)
+{
+    const bool active = state == Qt::ApplicationActive;
+    if (active == m_appActive)
+        return;
+    m_appActive = active;
+    if (!active) {
+        // 切后台不取消：前台服务 + WakeLock 继续下，只是别把追认的超时当线路坏
+        Logger::write(QStringLiteral("I"),
+                      QStringLiteral("[更新下载] 应用进入后台，下载继续"));
+        return;
+    }
+    if (!m_paused || !m_downloading)
+        return;
+    m_paused = false;
+    Logger::write(QStringLiteral("I"),
+                  QStringLiteral("[更新下载] 回到前台，继续下载当前线路"));
+    startKeepAlive();
+    if (m_downloadIndex < m_downloadQueue.size())
+        startDownload(m_downloadQueue.at(m_downloadIndex), m_downloadGen);
+}
+
+void UpdateChecker::pauseForBackground(const QString &why)
+{
+    if (m_paused)
+        return;
+    m_paused = true;
+    stopKeepAlive();   // 停下等前台就别再占 WakeLock，搁一整晚会白耗电
+    Logger::write(QStringLiteral("W"),
+                  QStringLiteral("[更新下载] 后台停滞（%1），等回到前台继续").arg(why));
+}
+
+void UpdateChecker::startKeepAlive()
+{
+    if (m_keepAlive)
+        return;
+    m_keepAlive = true;
+    Logger::write(QStringLiteral("I"),
+                  QStringLiteral("[更新下载] 开启下载保活（前台服务 + WakeLock）"));
+#if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    keepAliveBegin(m_progress >= 0 ? QStringLiteral("已下载 %1%").arg(m_progress)
+                                   : QStringLiteral("正在下载…"),
+                   m_progress);
+#endif
+}
+
+void UpdateChecker::updateKeepAliveProgress()
+{
+    if (!m_keepAlive)
+        return;
+#if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    keepAliveStatus(m_progress >= 0 ? QStringLiteral("已下载 %1%").arg(m_progress)
+                                    : QStringLiteral("正在下载…"),
+                    m_progress);
+#endif
+}
+
+void UpdateChecker::stopKeepAlive()
+{
+    if (!m_keepAlive)
+        return;
+    m_keepAlive = false;
+    Logger::write(QStringLiteral("I"),
+                  QStringLiteral("[更新下载] 关闭下载保活（前台服务 + WakeLock）"));
+#if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    keepAliveEnd();
+#endif
 }
 
 void UpdateChecker::verifyPackage(const QString &path, quint64 gen, std::function<void()> done)
@@ -890,6 +1026,7 @@ void UpdateChecker::verifyPackage(const QString &path, quint64 gen, std::functio
         || !QFile::exists(path)) {
         m_downloading = false;
         m_downloadedPath.clear();
+        stopKeepAlive();
         emit stateChanged();
         emit downloadFailed(QStringLiteral("缺少可信的更新包校验信息，已拒绝安装"));
         return;
@@ -924,6 +1061,7 @@ void UpdateChecker::verifyPackage(const QString &path, quint64 gen, std::functio
             m_downloadedPath.clear();
             QFile::remove(path);
             m_verificationDone = {};
+            stopKeepAlive();
             emit stateChanged();
             emit downloadFailed(error);
             return;
@@ -1019,6 +1157,7 @@ void UpdateChecker::downloadUpdate()
     }
     Logger::write(QStringLiteral("I"), QStringLiteral("[更新] 用户触发下载，作废旧请求"));
     m_downloading = true;
+    m_paused = false;   // 新一轮下载：清掉上一轮的后台暂停状态
     m_progress = -1;
     emit stateChanged();
 
@@ -1043,6 +1182,8 @@ void UpdateChecker::cancelDownload()
     cancelVerification(true);
     m_downloading = false;
     m_verifying = false;
+    m_paused = false;
+    stopKeepAlive();
     m_progress = 0;
     m_downloadedPath.clear();
     m_downloadQueue.clear();
