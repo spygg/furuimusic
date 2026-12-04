@@ -264,6 +264,10 @@ QNetworkReply *HttpClient::download(const QUrl &url, const QVariantMap &headers,
     QNetworkReply *reply = m_nam.get(req);
 
     auto done = std::make_shared<bool>(false);
+    // 已收到字节数：QNetworkReply 在「声明了 Content-Length 但未收全 / chunked 未收到结束」
+    // 时会报错，但「未声明总长 + 干净关闭」的截断响应 Qt 不会报错；自己再计数兜底，
+    // 避免把半截文件当完整下载（尤其音频缓存会把坏文件永久留下，播放时「没播完就结束」）。
+    auto received = std::make_shared<qint64>(0);
     auto finish = [done, cb, file](bool ok, const QString &error) {
         if (*done) return;
         *done = true;
@@ -291,11 +295,13 @@ QNetworkReply *HttpClient::download(const QUrl &url, const QVariantMap &headers,
         guard->abort();
     });
 
-    connect(reply, &QNetworkReply::readyRead, this, [reply, file, done]() {
+    connect(reply, &QNetworkReply::readyRead, this, [reply, file, done, received]() {
         // 超时已经 cancelWriting() 后 abort() 仍可能送来 readyRead/finished，
         // 往已取消的 QSaveFile 里写只会浪费磁盘 I/O
         if (*done) return;
-        file->write(reply->readAll());
+        const QByteArray chunk = reply->readAll();
+        *received += chunk.size();
+        file->write(chunk);
     });
 
     if (progress) {
@@ -303,16 +309,30 @@ QNetworkReply *HttpClient::download(const QUrl &url, const QVariantMap &headers,
                 [progress](qint64 received, qint64 total) { progress(received, total); });
     }
 
-    connect(reply, &QNetworkReply::finished, this, [reply, finish, file, done]() {
-        if (!*done)
-            file->write(reply->readAll());
+    connect(reply, &QNetworkReply::finished, this, [reply, finish, file, done, received]() {
+        qint64 tailWritten = 0;
+        if (!*done) {
+            const QByteArray rest = reply->readAll();
+            tailWritten = rest.size();
+            file->write(rest);
+        }
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const bool ok = reply->error() == QNetworkReply::NoError
-                        && (status == 0 || status < 400);
+        bool ok = reply->error() == QNetworkReply::NoError
+                  && (status == 0 || status < 400);
+        // 完整性校验：HTTP 声明了 Content-Length（或已知总长）时，实收字节必须不少。
+        // Qt 多数情况下会报 ConnectionClosed，但「未声明长度 + 干净关闭」的截断不报；
+        // 这里再按声明长度兜一层，宁可判失败也不把半截文件交下去。
+        const QVariant contentLength = reply->header(QNetworkRequest::ContentLengthHeader);
+        if (ok && contentLength.isValid()) {
+            const qint64 declared = contentLength.toLongLong();
+            const qint64 got = *received + tailWritten;
+            if (declared > 0 && got < declared) ok = false;
+        }
         QString error;
         if (!ok) {
             error = reply->error() == QNetworkReply::NoError
-                        ? QStringLiteral("HTTP %1").arg(status)
+                        // Qt 没报错但我们发现截断（声明长度未收全）
+                        ? QStringLiteral("下载不完整（已收 %1 字节）").arg(*received + tailWritten)
                         : reply->errorString();
         }
         reply->deleteLater();

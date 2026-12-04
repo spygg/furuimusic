@@ -14,6 +14,8 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <QtGlobal>
 
@@ -1104,5 +1106,13 @@ int main(int argc, char *argv[])
           qgetenv("QT_BLOCK_EVENT_LOOPS_WHEN_SUSPENDED").constData());
 #endif
 
-    return app.exec();
+    const int rc = app.exec();
+    // 退出前所有持久化与清理都已在 aboutToQuit 里完成（脚本 worker、DB worker、
+    // 续播状态、设置 flush、播放器停止）。Qt/QML 的析构链在大型应用上可能再花数秒，
+    // 而退出此刻不需要它们；直接 _Exit 终止进程，让「点击托盘退出」立即返回。
+    // （std::exit 仍会跑 atexit/静态析构；用 _Exit 一并跳过。）
+    std::fflush(nullptr);
+    std::_Exit(rc);   // atexit will NOT run past here
+    // unreachable
+    return rc;
 }

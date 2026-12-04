@@ -846,7 +846,9 @@ void Library::shutdown()
     m_ready = false;
     if (m_worker) {
         m_worker->requestStop();
-        m_worker->wait();
+        // 不无限 wait：DB worker 在 run() 收尾已排空队列、checkpoint、close、removeDatabase；
+        // Qt 线程自身收尾不应把界面挂住数秒（托盘退出卡顿）。业务上已无待办，可不等其完全退出。
+        m_worker->wait(500);
     }
     m_shutdownComplete = true;
 }

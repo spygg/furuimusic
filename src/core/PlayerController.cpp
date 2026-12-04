@@ -289,6 +289,17 @@ PlayerController::PlayerController(QObject *parent)
                     // 顺序执行：它先 sync 完，我们后写的续播状态就没人落盘了
                     // （Store 故意 new 出来不析构，没有析构兜底）。这里补一次。
                     Settings::flush();
+                    // 退出前停掉播放器与定时器：停音频输出、释放解码/网络资源，
+                    // 也不再触发后续巡检/落盘；停完才退出，避免退出期残留动作。
+                    if (m_watchdog) m_watchdog->stop();
+                    if (m_saveTimer) m_saveTimer->stop();
+                    if (m_saveDebounce) m_saveDebounce->stop();
+                    if (m_switchTimer) m_switchTimer->stop();
+                    if (m_resumeSeekTimer) m_resumeSeekTimer->stop();
+                    // 停播放器可能补发 mediaStatus/positionChanged；置位防重入，避免退出期再触发切歌/落盘
+                    m_advancing = true;
+                    m_suppressEnd = true;
+                    if (m_player) m_player->stop();
                 });
 }
 
@@ -597,18 +608,20 @@ void PlayerController::pauseWatchdog()
 bool PlayerController::atTrackEnd() const
 {
     if (m_ended) return true;
-    const qint64 total = duration();
+    // 只认播放器真实上报的总长。队列元数据时长来自平台接口，替代音源/跨平台匹配的
+    // 真实音频长度与它常有几秒偏差；拿它判断「已播到结尾」会把还没播完的歌当成播完，
+    // 直接跳下一首（「没播放完整就结束了」）。total==0 时保守返回 false，交给
+    // EndOfMedia / 看门狗停滞判定，绝不跳过仍可能存在的音频。
+    const qint64 total = m_player->duration();
     const qint64 pos = position();
     if (!m_everPlayed || total <= 0) return false;
-    // 尾部余量：替代音源的真实时长与平台元数据常有几秒出入，太紧会把「正常播完」
-    // 当成故障，又回到「重新取链放同一首」的老路上。
-    // 长歌额外放宽：网易云 IoT 等临时直链有时效，长曲末尾几十秒断流是常态，
-    // 373714/410253（差 36s）这类若按故障换源就要重来整首。余量随曲长增长，
-    // 但封顶 90s，避免把中间卡死误判成播完而跳过太多内容。
-    // Qt5 的 qMin 模板要求两个实参类型完全一致：qMax<qint64> 返回 qint64，
-    // 字面量 90000 是 int，直接传会「deduced conflicting types」编译失败（Qt6 的
-    // qMin 实现更宽松才没暴露）。显式写成 qint64 才能通过 Qt5/MinGW 编译。
-    const qint64 tail = qMin<qint64>(qMax<qint64>(5000, total / 10), qint64(90000));
+    if (m_player->mediaStatus() == QMediaPlayer::EndOfMedia) return true;
+    // 尾部余量收紧到 2s：只有真正落到结尾的 EOF 型错误才算播完；
+    // 在线流在末尾报 "Internal error"/"Failed to read" 通常伴随 EndOfMedia 或 pos 已到 total。
+    // 中间（包括最后几秒）的任何瞬时错误都交给上层「同链重连→重新取链→换源」自愈，
+    // 而不是把还没播完的这首直接结束。原先 total/10 封顶 90s 会跳过大段尚未播放内容。
+    // Qt5 的 qMin 模板要求两个实参类型完全一致：显式写成 qint64。
+    const qint64 tail = qMin<qint64>(total, qint64(2000));
     return pos >= total - tail;
 }
 
@@ -680,7 +693,8 @@ void PlayerController::onWatchdog()
 
     if (state == QMediaPlayer::StoppedState) {
         const bool explicitEnd = m_player->mediaStatus() == QMediaPlayer::EndOfMedia;
-        const bool nearEnd = m_everPlayed && total > 0 && pos >= qMax<qint64>(0, total - 3000);
+        // total<=3000 时 total-3000<=0，pos>=0 恒真会把停止当播完；只在总长确实 >3s 时按尾部判定
+        const bool nearEnd = m_everPlayed && total > 3000 && pos >= total - 3000;
         if (m_everPlayed && (explicitEnd || nearEnd)) {
             // 只有明确 EOF 或确实位于尾部时，才把停止当作播完。
             // 曲中 StoppedState 是异常停止，直接 next 会无提示跳过剩余内容。
@@ -738,8 +752,9 @@ void PlayerController::onWatchdog()
         return;
     }
 
-    // 位置停滞：距结尾 3s 内视为播完，兜底切歌
-    if (total > 0 && pos >= total - 3000) {
+    // 位置停滞：距结尾 3s 内视为播完，兜底切歌。
+    // total<=3000 时 total-3000<=0，pos>=0 恒真会把还没播完的短歌切掉；只在总长 >3s 时判。
+    if (total > 3000 && pos >= total - 3000) {
         if (m_mode == 2) {
             // 单曲循环：末尾停滞时原地重播，不推进队列
             m_ended = false;

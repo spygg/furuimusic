@@ -459,10 +459,15 @@ public:
     void shutdownThreads()
     {
         QMutexLocker lock(&m_mutex);
+        if (m_shuttingDown) return;   // 幂等：shutdownWorkers 与 ~ScriptWorkerPool 都会调
         m_shuttingDown = true;
         for (QThread *thread : m_threads) {
             thread->quit();
-            thread->wait();
+            // 不无限 wait：stop() 已取消 lifetime、stopWorker 已完成并释放 semaphore、
+            // 上下文已 deleteLater、m_stopped 已置位，工作线程自行收尾即可；退出路径绝不
+            // 能因某个 worker 还在拆除自己的网络/QHostInfo 资源而把界面挂住数秒（托盘退出卡顿）。
+            // （最终进程退出时，这些 QThread 由系统回收；应用层已不依赖其收尾结果。）
+            thread->wait(200);
         }
     }
 
