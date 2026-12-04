@@ -1,7 +1,11 @@
 {
-  "version": "1.4.62",
-  "desc": "新增\n- 收藏歌单离线缓存：收藏里的歌听过一遍就自动把音频和歌词存到本地，下次播放直接本地起播（不再等取链），歌词同时上屏\n- 手动缓存整张歌单：「我的歌单」长按歌单菜单选「缓存全部曲目」，或打开歌单点标题旁的「缓存」胶囊，一次把整张存下来\n- 设置页新增「离线缓存」区块：总开关、已缓存首数与占用、容量上限（1/2/4/8 GB）、缓存全部收藏、一键清理\n\n说明\n- 只缓存收藏列表里听过的歌，没听的不占空间；不再一开开关就把几百首的歌单全量拉下来\n- 缓存按歌曲 uid 记账（平台直链会过期，不能按 URL 存），容量超限按最近最少使用淘汰，被淘汰的曲目不会在同一轮里反复重下\n- 下载走串行队列，一次只下一首，切歌时让出带宽 15 秒；单步 5 分钟超时，连续 5 次失败自动停下\n- 缓存音质固定为 high，避免占满存储；本地没命中时行为与之前完全一致",
+  "version": "1.4.63",
+  "desc": "新增\n- Android 升级下载后台保活：下载更新包时开启前台服务（dataSync）+ WakeLock，切后台/锁屏不再被系统冻结导致下载超时；Android 8.0+ 通知栏显示下载进度\n- 后台停滞按暂停处理，不再误判线路失败而烧完镜像；回到前台自动续传当前线路，下载结束/失败/取消即释放\n- Android 14 声明 FOREGROUND_SERVICE_DATA_SYNC 权限（主流 + 车机特供）\n\n优化\n- 更新说明弹层只展示本次版本改动，不再叠加历史版本",
   "history": [
+    {
+      "version": "1.4.62",
+      "desc": "新增\n- 收藏歌单离线缓存：收藏里的歌听过一遍就自动把音频和歌词存到本地，下次播放直接本地起播（不再等取链），歌词同时上屏\n- 手动缓存整张歌单：「我的歌单」长按歌单菜单选「缓存全部曲目」，或打开歌单点标题旁的「缓存」胶囊，一次把整张存下来\n- 设置页新增「离线缓存」区块：总开关、已缓存首数与占用、容量上限（1/2/4/8 GB）、缓存全部收藏、一键清理\n\n说明\n- 只缓存收藏列表里听过的歌，没听的不占空间；不再一开开关就把几百首的歌单全量拉下来\n- 缓存按歌曲 uid 记账（平台直链会过期，不能按 URL 存），容量超限按最近最少使用淘汰，被淘汰的曲目不会在同一轮里反复重下\n- 下载走串行队列，一次只下一首，切歌时让出带宽 15 秒；单步 5 分钟超时，连续 5 次失败自动停下\n- 缓存音质固定为 high，避免占满存储；本地没命中时行为与之前完全一致"
+    },
     {
       "version": "1.4.61",
       "desc": "修复\n- 汽水音乐（抖音音乐）同步歌单报「接口未返回业务状态码」：/luna/me、/luna/me/playlist、/luna/playlist/detail 只回 status_info 不回 status_code，现在按「数据本体在就算成功」判定，同步不再整组失败；真被风控挡掉（连本体都没有）时仍如实报错\n- 汽水歌单曲目数显示为空：曲目数字段用 resource_cnt 兜底（该接口没有 count_tracks）\n- 汽水登录页顶部「当前浏览器可能影响部分功能的正常使用，建议使用最新版 Chrome」提示条：按站点自带的 #music-browser-upgrade 直接收掉，不再把用户往下载 Chrome 上引\n- 汽水两步验证（官方行为：扫码后可能还要手机验证，或验证码登录后要求再扫抖音）：抓 Cookie 失败不再每 1.2 秒重放登录请求，改为 8 秒冷却并把提示改成「请继续在页面里完成二次验证」，页面上不会再出现一句让人以为登录坏了的「导入失败」\n- Android Qt6 构建在多核机器上 LLVM ERROR: out of memory（24 核全开）：默认限 4 并发，可用 FURUI_JOBS 覆盖\n\n构建\n- Android Qt5 版本产物改到 bin_android_qt5（可指定 ABI），构建脚本自动探测 JDK 8/11/17，默认 4 并发\n\n说明\n- Qt5 Android 顶部多补 48dp 留白的 bug 已修（insets 三项全 0 被误判成车机），Qt6 行为未受影响\n- 汽水歌单里「抖音收藏的音乐」这类抖音侧歌单，网页接口本身不返回曲目，仍保留本地缓存并提示「1 个歌单未拉全」"
@@ -252,12 +256,12 @@
     }
   ],
   "downloads": {
-    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.62/FuruiMusic-windows-x64.zip",
-    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.62/FuruiMusic-linux-x86_64.AppImage",
-    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.62/FuruiMusic-macos-x86_64.zip",
-    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.62/FuruiMusic-android-arm64-v8a.apk",
-    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.62/FuruiMusic-android-arm64-v8a-signed.apk",
-    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.62/FuruiMusic-carcompat-netease-arm64-v8a.apk",
-    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.62/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
+    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.63/FuruiMusic-windows-x64.zip",
+    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.63/FuruiMusic-linux-x86_64.AppImage",
+    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.63/FuruiMusic-macos-x86_64.zip",
+    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.63/FuruiMusic-android-arm64-v8a.apk",
+    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.63/FuruiMusic-android-arm64-v8a-signed.apk",
+    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.63/FuruiMusic-carcompat-netease-arm64-v8a.apk",
+    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.63/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
   }
 }
