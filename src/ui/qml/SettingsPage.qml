@@ -1101,15 +1101,6 @@ Item {
         Behavior on opacity { NumberAnimation { duration: 150 } }
         property bool show: false
         property string errorText: ""
-        // 最新版本说明 + 历史版本合并成一份滚动文本
-        readonly property string changelogAll: {
-            var t = updater.changelog
-            for (var i = 0; i < updater.history.length; ++i) {
-                var h = updater.history[i]
-                t += "\n\nv" + h.version + "\n" + h.desc
-            }
-            return t
-        }
         // 阻断穿透点击：空白处点击不关闭，避免误触丢掉更新提示
         MouseArea { anchors.fill: parent }
 
@@ -1155,7 +1146,7 @@ Item {
                     Text {
                         id: logText
                         width: logFlick.width
-                        text: updateOverlay.changelogAll
+                        text: updater.changelog
                         color: cText
                         font.pixelSize: theme.fontSm
                         wrapMode: Text.Wrap
