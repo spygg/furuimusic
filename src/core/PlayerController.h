@@ -9,6 +9,7 @@
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QAudioOutput>
+class QMediaDevices;
 #endif
 
 #include "Types.h"
@@ -28,6 +29,12 @@ public:
                  qint64 resumeMs = -1);
     // 曲中断流后在原 URL 上从头重新拉流并从断点续播（不换源）
     void restartCurrent(qint64 resumeMs);
+    // 输出设备变化（蓝牙耳机接入/断开、有线/USB 切换）：把 QAudioOutput 显式
+    // 重设到系统当前默认输出设备。Qt 不会自动跟随默认设备变化，已建立的 sink
+    // 会继续输出到旧设备；重设 device 让后端释放旧 sink 并按新设备重建。
+    // Qt5 无 QAudioOutput 时为空实现。已连 QMediaDevices::audioOutputsChanged，
+    // 也可由 Android 蓝牙回调显式触发。
+    void applyAudioOutputDevice();
     void togglePause();
     void stop();
     // 切歌取链的空窗期专用：先停掉旧流并标记「正在切换」。
@@ -150,6 +157,9 @@ private:
     QMediaPlayer *m_player = nullptr;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     QAudioOutput *m_audio = nullptr;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    QMediaDevices *m_mediaDevices = nullptr;
+#endif
 #endif
     QVector<Song> m_queue;
     int m_currentIndex = -1;

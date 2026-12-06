@@ -29,16 +29,37 @@ Item {
         // 先卸载再赋源：错误态下重复赋同一 URL 不会触发重新加载
         mp.stop(); mp.source = ""; mp.source = url; mp.play()
     }
-    // 蓝牙音频输出变化：Android 不会把已建立的输出重路由到新设备，重建流才能
-    // 让声音跟随蓝牙 / 切回外放。等新流加载完再回到原进度。
-    property real pendingRouteSeek: -1
+    // 蓝牙音频输出变化：Qt 的 AudioOutput 不会跟随系统默认设备变化，已建立的
+    // sink 仍绑在旧设备上。重设 device 让后端按新设备重建，播放流与进度不变。
+    // 不用重建流——ColorOS Android16 上销毁正在渲染的视频 sink 会 SIGABRT。
+    MediaDevices { id: mediaDevices }
+    Timer {
+        id: routeTimer
+        interval: 300
+        repeat: true
+        property int ticks: 0
+        onTriggered: {
+            ticks++
+            root.applyAudioRoute()
+            if (ticks >= 4) { stop(); ticks = 0 }
+        }
+    }
+    Connections {
+        target: mediaDevices
+        function onAudioOutputsChanged() {
+            routeTimer.ticks = 0
+            routeTimer.restart()
+        }
+    }
     function reloadForRoute() {
-        if (mp.playbackState !== MediaPlayer.PlayingState) return
-        var pos = mp.position
-        var src = mp.source.toString()
-        if (src === "") return
-        pendingRouteSeek = pos
-        mp.stop(); mp.source = ""; mp.source = src; mp.play()
+        routeTimer.ticks = 0
+        routeTimer.restart()
+    }
+    function applyAudioRoute() {
+        var dev = mediaDevices.defaultAudioOutput
+        if (!dev || audioOut.device.id === dev.id)
+            return
+        audioOut.device = dev
     }
     // 注意不能在这里 mp.stop()/清源：ColorOS Android16 实测在销毁正在渲染的
     // 视频 sink 时会触发 hwuiTask 线程 "pthread_mutex_lock called on a
@@ -61,13 +82,6 @@ Item {
         audioOutput: AudioOutput { id: audioOut; volume: root.volume; muted: root.muted }
         videoOutput: videoOut
 
-        onMediaStatusChanged: {
-            if (mediaStatus === MediaPlayer.LoadedMedia && root.pendingRouteSeek >= 0) {
-                mp.setPosition(root.pendingRouteSeek)
-                root.pendingRouteSeek = -1
-                mp.play()
-            }
-        }
     }
 
     VideoOutput {

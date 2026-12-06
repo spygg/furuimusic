@@ -491,20 +491,18 @@ void AndroidMediaSession::handleCommand(int action, qint64 position)
 
 void AndroidMediaSession::handleBtAudioChanged(bool on)
 {
-    // Android 不会把已经建立的音频输出重路由到新接入的蓝牙设备，必须重建
-    // 播放流才能让声音切过去；断开同理。只在播放中处理，起播时系统会自然
-    // 选择当前默认设备。
+    // 蓝牙接入/断开后，Android 的媒体路由需要一点时间才切到新设备；Qt 的
+    // AudioOutput 又不会自动跟随默认设备变化。延迟几拍再重设 device，让
+    // 后端按新设备重建 sink，播放流与进度都不受影响（实测 ColorOS 有效）。
+    Logger::write(QStringLiteral("I"),
+                  QStringLiteral("[audio] 蓝牙音频%1，延迟重设输出设备")
+                      .arg(on ? "接入" : "断开"));
     PlayerController *player = PlayerController::instance();
-    QMetaObject::invokeMethod(player, [player, on] {
-        if (!player->playing())
-            return;
-        const qint64 pos = player->position();
-        Logger::write(QStringLiteral("I"),
-                      QStringLiteral("[audio] 蓝牙音频%1，重建播放流 @%2ms")
-                          .arg(on ? "接入" : "断开").arg(pos));
-        player->restartCurrent(pos);
-    }, Qt::QueuedConnection);
-    // MV 沉浸页有自己的播放器：一起通知它重建，避免音乐停了 MV 还在外放
+    // Android 回调来自主线程；用 QTimer 排队等系统路由稳定后再应用。
+    QTimer::singleShot(600, player, [player] {
+        player->applyAudioOutputDevice();
+    });
+    // MV 沉浸页有自己的播放器：通知它一起重设 device，避免音乐切了 MV 还在外放
     QMetaObject::invokeMethod(AppController::instance(), [] {
         emit AppController::instance()->mvAudioRouteChanged();
     }, Qt::QueuedConnection);

@@ -6,6 +6,9 @@
 #include <limits>
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 #include <QMediaContent>
+#else
+#include <QAudioDevice>
+#include <QMediaDevices>
 #endif
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -83,6 +86,13 @@ PlayerController::PlayerController(QObject *parent)
     m_player = new QMediaPlayer(this);
     m_audio = new QAudioOutput(this);
     m_player->setAudioOutput(m_audio);
+    // 系统输出设备变化（蓝牙接入/断开、有线/USB 切换）：Qt 不会自动跟随
+    // 默认设备，已建立的 sink 仍绑在旧设备上，必须显式重设 device 才能让
+    // 后端释放旧 sink 并按新设备重建（实测 ColorOS 蓝牙接入后仍外放）。
+    // QMediaDevices 的信号不是静态的，需要一个实例来接。
+    m_mediaDevices = new QMediaDevices(this);
+    connect(m_mediaDevices, &QMediaDevices::audioOutputsChanged,
+            this, &PlayerController::applyAudioOutputDevice);
 #else
     m_player = new QMediaPlayer(this, QMediaPlayer::StreamPlayback);
 #endif
@@ -437,6 +447,29 @@ void PlayerController::restartCurrent(qint64 resumeMs)
     const QUrl url = m_currentUrl;
     const QVariantMap headers = m_headers;
     playUrl(url, headers, resumeMs);
+}
+
+void PlayerController::applyAudioOutputDevice()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    if (!m_audio)
+        return;
+    // 优先用系统当前默认设备；没有默认设备时退回列表第一个可用输出。
+    QAudioDevice dev = QMediaDevices::defaultAudioOutput();
+    if (dev.isNull()) {
+        const QList<QAudioDevice> outs = QMediaDevices::audioOutputs();
+        if (outs.isEmpty())
+            return;
+        dev = outs.first();
+    }
+    if (m_audio->device().id() == dev.id())
+        return;
+    qInfo("音频输出设备切换：%s -> %s",
+          qPrintable(m_audio->device().description()), qPrintable(dev.description()));
+    // 重设 device 让 FFmpeg/OpenSLES 后端释放旧 sink 并按新设备重建；
+    // 播放流本身不重建，进度与缓冲都不受影响。
+    m_audio->setDevice(dev);
+#endif
 }
 
 void PlayerController::fetchWithHeaders()
