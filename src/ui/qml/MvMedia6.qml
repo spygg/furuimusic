@@ -29,6 +29,17 @@ Item {
         // 先卸载再赋源：错误态下重复赋同一 URL 不会触发重新加载
         mp.stop(); mp.source = ""; mp.source = url; mp.play()
     }
+    // 蓝牙音频输出变化：Android 不会把已建立的输出重路由到新设备，重建流才能
+    // 让声音跟随蓝牙 / 切回外放。等新流加载完再回到原进度。
+    property real pendingRouteSeek: -1
+    function reloadForRoute() {
+        if (mp.playbackState !== MediaPlayer.PlayingState) return
+        var pos = mp.position
+        var src = mp.source.toString()
+        if (src === "") return
+        pendingRouteSeek = pos
+        mp.stop(); mp.source = ""; mp.source = src; mp.play()
+    }
     // 注意不能在这里 mp.stop()/清源：ColorOS Android16 实测在销毁正在渲染的
     // 视频 sink 时会触发 hwuiTask 线程 "pthread_mutex_lock called on a
     // destroyed mutex" SIGABRT（返回退出 MV 页 100% 崩，Home 不崩）。
@@ -49,6 +60,14 @@ Item {
         autoPlay: true
         audioOutput: AudioOutput { id: audioOut; volume: root.volume; muted: root.muted }
         videoOutput: videoOut
+
+        onMediaStatusChanged: {
+            if (mediaStatus === MediaPlayer.LoadedMedia && root.pendingRouteSeek >= 0) {
+                mp.setPosition(root.pendingRouteSeek)
+                root.pendingRouteSeek = -1
+                mp.play()
+            }
+        }
     }
 
     VideoOutput {

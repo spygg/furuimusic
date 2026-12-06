@@ -513,6 +513,8 @@ signals:
     // Android 音频焦点被其它应用抢走（LOSS/LOSS_TRANSIENT）：音乐播放器暂停的同时，
     // MV 沉浸页也一起暂停（MvPage 里 Connections 监听；普通暂停走它自己的按钮）
     void mvPauseRequested();
+    // Android 蓝牙音频输出接入/断开：MV 页重建视频流，让声音跟随新设备
+    void mvAudioRouteChanged();
 
 private:
     void setStatus(const QString &text);

@@ -232,6 +232,11 @@ Rectangle {
             if (root._media && root._media.playing)
                 root.togglePlay()
         }
+        // 蓝牙音频输出接入/断开：MV 播放中重建视频流，让声音跟随新设备
+        function onMvAudioRouteChanged() {
+            if (root._media && root._media.reloadForRoute)
+                root._media.reloadForRoute()
+        }
     }
 
     // 加载期间用封面做淡化底图，避免开头一段死黑

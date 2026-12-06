@@ -20,6 +20,9 @@ public:
     static void install();
     // 由 JNI 回调转进来（Java 线程 → Qt 主线程），也可供测试直接调用
     static void handleCommand(int action, qint64 position);
+    // 蓝牙音频输出接入/断开：重建当前播放流，让声音跟随新设备。
+    // 非 Android 平台为空实现。
+    static void handleBtAudioChanged(bool on);
     // 车机语音点歌（BYD AUTOVOICE_SEARCH_PLUS → Java → 此处）：
     // 搜索关键词并自动播放第一条结果。非 Android 平台为空实现。
     static void handleVoiceSearch(const QString &keyword, const QString &artist = QString());

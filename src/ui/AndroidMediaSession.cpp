@@ -210,6 +210,14 @@ void jniCommand(JNIEnv *, jclass, jint action, jlong position)
     AndroidMediaSession::handleCommand(int(action), qint64(position));
 }
 
+// 蓝牙音频输出接入/断开：MediaSessionService 的 AudioDeviceCallback 回传。
+void jniBtAudioChanged(JNIEnv *, jclass, jboolean on)
+{
+    if (!g_instance)
+        return;
+    AndroidMediaSession::handleBtAudioChanged(bool(on));
+}
+
 // 车机语音点歌：MediaSessionService.dispatchVoiceSearch() 回传歌名/歌手。
 // 与 jniCommand 一样跑在 Android 主线程，真正的工作排到 Qt 主线程做。
 static QString jniString(JNIEnv *env, jstring s)
@@ -273,9 +281,12 @@ void AndroidMediaSession::install()
                   reinterpret_cast<void *>(&jniSearch) },
                 { const_cast<char *>("onNativeSearchEx"),
                   const_cast<char *>("(Ljava/lang/String;Ljava/lang/String;)V"),
-                  reinterpret_cast<void *>(&jniSearchEx) }
+                  reinterpret_cast<void *>(&jniSearchEx) },
+                // 蓝牙音频输出接入/断开（MediaSessionService 的 AudioDeviceCallback）
+                { const_cast<char *>("onNativeBtAudioChanged"), const_cast<char *>("(Z)V"),
+                  reinterpret_cast<void *>(&jniBtAudioChanged) }
             };
-            env.jniEnv()->RegisterNatives(clazz, methods, 3);
+            env.jniEnv()->RegisterNatives(clazz, methods, 4);
             env.jniEnv()->DeleteLocalRef(clazz);
         }
 
@@ -478,6 +489,27 @@ void AndroidMediaSession::handleCommand(int action, qint64 position)
     }
 }
 
+void AndroidMediaSession::handleBtAudioChanged(bool on)
+{
+    // Android 不会把已经建立的音频输出重路由到新接入的蓝牙设备，必须重建
+    // 播放流才能让声音切过去；断开同理。只在播放中处理，起播时系统会自然
+    // 选择当前默认设备。
+    PlayerController *player = PlayerController::instance();
+    QMetaObject::invokeMethod(player, [player, on] {
+        if (!player->playing())
+            return;
+        const qint64 pos = player->position();
+        Logger::write(QStringLiteral("I"),
+                      QStringLiteral("[audio] 蓝牙音频%1，重建播放流 @%2ms")
+                          .arg(on ? "接入" : "断开").arg(pos));
+        player->restartCurrent(pos);
+    }, Qt::QueuedConnection);
+    // MV 沉浸页有自己的播放器：一起通知它重建，避免音乐停了 MV 还在外放
+    QMetaObject::invokeMethod(AppController::instance(), [] {
+        emit AppController::instance()->mvAudioRouteChanged();
+    }, Qt::QueuedConnection);
+}
+
 // 车机歌单/模式类口令：loadFavorites/loadHistory 同步落模型（m_results），
 // 之后 playResult(0) 等价「从第一条开始播，整队列替换为该列表」。
 // 这些命令都来自 JNI 线程，会触碰 UI 模型/数据库 → 统一排队到 Qt 主线程。
@@ -606,6 +638,7 @@ void AndroidMediaSession::install() {}
 void AndroidMediaSession::handleCommand(int, qint64) {}
 void AndroidMediaSession::handleVoiceSearch(const QString &, const QString &) {}
 void AndroidMediaSession::handleVoiceListCommand(int) {}
+void AndroidMediaSession::handleBtAudioChanged(bool) {}
 #endif
 
 } // namespace Furui

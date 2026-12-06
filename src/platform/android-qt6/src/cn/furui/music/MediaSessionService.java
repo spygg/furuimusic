@@ -13,6 +13,8 @@ import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
@@ -85,6 +87,9 @@ public class MediaSessionService extends MediaBrowserService {
     // C++ 注册的 native 回调：把通知/耳机/车机指令交回播放器
     private static native void onNativeCommand(int action, long position);
 
+    // 蓝牙音频输出接入/断开：C++ 侧据此重建播放流（Android 不会自动重路由）
+    private static native void onNativeBtAudioChanged(boolean on);
+
     private static MediaSessionService sInstance;
     // 三条命令通路（MediaSession 回调 / MEDIA_BUTTON 广播 / Activity 媒体键）可能在
     // 同一次语音指令里同时到达；对照网易云车机版 MediaButtonEventReceiver 的 500ms
@@ -102,6 +107,9 @@ public class MediaSessionService extends MediaBrowserService {
     private static volatile long sDuration = 0;
     private static volatile boolean sPlaying = false;
     private static volatile long sPosition = 0;
+    // 当前是否已有蓝牙音频输出（A2DP / BLE 耳机 / 蓝牙 SCO）
+    private static boolean sBtAudioOn = false;
+    private static AudioDeviceCallback sDeviceCallback;
 
     private MediaSession mSession;
     private NotificationManager mNotificationManager;
@@ -273,6 +281,52 @@ public class MediaSessionService extends MediaBrowserService {
     public static String currentTitle() { return sTitle; }
     public static String currentArtist() { return sArtist; }
 
+    // 用 AudioDeviceCallback 监听输出设备变化，比 BluetoothA2dp 广播更可靠：
+    // 不需要 BLUETOOTH_CONNECT 运行时权限，且 BLE 耳机 / 蓝牙音箱同样覆盖。
+    private static final AudioDeviceCallback DEVICE_CALLBACK = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+            if (hasBluetoothOutput() && !sBtAudioOn) {
+                sBtAudioOn = true;
+                Log.i(TAG, "bluetooth audio device connected");
+                notifyBtAudioChanged(true);
+            }
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+            if (!hasBluetoothOutput() && sBtAudioOn) {
+                sBtAudioOn = false;
+                Log.i(TAG, "bluetooth audio device disconnected");
+                notifyBtAudioChanged(false);
+            }
+        }
+    };
+
+    private static boolean hasBluetoothOutput() {
+        AudioManager am = sAudioManager;
+        if (am == null)
+            return false;
+        for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            int t = d.getType();
+            if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                    || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                    || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        && t == AudioDeviceInfo.TYPE_BLE_HEADSET)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void notifyBtAudioChanged(boolean on) {
+        try {
+            onNativeBtAudioChanged(on);
+        } catch (Throwable t) {
+            Log.w(TAG, "native bt audio event failed: " + on, t);
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -375,6 +429,24 @@ public class MediaSessionService extends MediaBrowserService {
         };
         registerReceiver(mNoisyReceiver,
                 new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+
+        // 蓝牙音频输出监听：播放中接入/断开蓝牙耳机或音箱时，通知 C++ 重建播放流。
+        // 服务在首次播放时启动，正好覆盖「播放中途连上蓝牙」这一主场景；
+        // 「先连蓝牙再起播」系统会自然把新流路由到蓝牙，不需要额外处理。
+        if (sAudioManager == null) {
+            sAudioManager = (AudioManager) getApplicationContext()
+                    .getSystemService(Context.AUDIO_SERVICE);
+        }
+        if (sAudioManager != null && sDeviceCallback == null) {
+            try {
+                sAudioManager.registerAudioDeviceCallback(DEVICE_CALLBACK, null);
+                sDeviceCallback = DEVICE_CALLBACK;
+                sBtAudioOn = hasBluetoothOutput();
+                Log.i(TAG, "init: bluetooth audio output = " + sBtAudioOn);
+            } catch (Throwable t) {
+                Log.w(TAG, "registerAudioDeviceCallback failed", t);
+            }
+        }
 
         pushSessionState();
         // Android 14 起 startForeground 必须在 onCreate 后 5 秒内完成
@@ -668,6 +740,11 @@ public class MediaSessionService extends MediaBrowserService {
         if (mNoisyReceiver != null) {
             try { unregisterReceiver(mNoisyReceiver); } catch (Throwable ignored) { }
             mNoisyReceiver = null;
+        }
+        if (sDeviceCallback != null && sAudioManager != null) {
+            try { sAudioManager.unregisterAudioDeviceCallback(sDeviceCallback); }
+            catch (Throwable ignored) { }
+            sDeviceCallback = null;
         }
         if (mSession != null) {
             mSession.setActive(false);
