@@ -1,6 +1,6 @@
 {
-  "version": "1.4.64",
-  "desc": "修复\n- 播放：歌曲没播完就结束的问题。收紧「播完」判定：只在真正到结尾才切下一首，不再用平台元数据时长误判、不再给 EOF 型错误留过大的尾部余量；时长 <=3s 的短歌不再因边界条件提前切换。\n- 下载/缓存：下载时校验 Content-Length 与实际收到字节数，截断的下载不再当成完整文件（避免残缺音频被播放或离线缓存，导致播放提前结束）。\n- 桌面：点击托盘「退出」不再要等很久。脚本 worker / 数据库 worker 收尾改为短超时不阻塞，退出前停止播放器与定时器，持久化完成后直接退出进程。",
+  "version": "1.4.65",
+  "desc": "新增\n- 蓝牙耳机/音箱接入或断开时自动重建播放流，声音立即跟随新设备，无需手动暂停再播放（Android）。\n- MV 播放页同样支持切换蓝牙后按原进度继续播放。",
   "history": [
     {
       "version": "1.4.62",
@@ -256,12 +256,12 @@
     }
   ],
   "downloads": {
-    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.64/FuruiMusic-windows-x64.zip",
-    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.64/FuruiMusic-linux-x86_64.AppImage",
-    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.64/FuruiMusic-macos-x86_64.zip",
-    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.64/FuruiMusic-android-arm64-v8a.apk",
-    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.64/FuruiMusic-android-arm64-v8a-signed.apk",
-    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.64/FuruiMusic-carcompat-netease-arm64-v8a.apk",
-    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.64/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
+    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.65/FuruiMusic-windows-x64.zip",
+    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.65/FuruiMusic-linux-x86_64.AppImage",
+    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.65/FuruiMusic-macos-x86_64.zip",
+    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.65/FuruiMusic-android-arm64-v8a.apk",
+    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.65/FuruiMusic-android-arm64-v8a-signed.apk",
+    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.65/FuruiMusic-carcompat-netease-arm64-v8a.apk",
+    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.65/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
   }
 }
