@@ -1,7 +1,23 @@
 {
-  "version": "1.4.66",
-  "desc": "修复\n- 蓝牙耳机/音箱接入或断开后声音仍从手机外放：改为重设 AudioOutput.device，让音频后端按新设备重建 sink，播放与进度不中断；不再重建整条播放流（ColorOS Android 16 上销毁渲染中的视频 sink 会 SIGABRT）。\n- MV 沉浸页同步跟随系统默认输出设备，避免音乐已切蓝牙而 MV 仍在手机外放。",
+  "version": "1.4.67",
+  "desc": "新增\n- 汽水音乐一律自动漫游下一首：不管当前播放模式（顺序/列表循环/随机），汽水歌播完就按这首取相似歌续播，与汽水官方 App 行为一致\n- 此前汽水漫游只在队列末尾触发，而官方歌单往往只有几首，随机/列表循环按队列取歌永远到不了队尾，只能在几首歌里原地打转；现在这条路彻底打通\n- 单曲循环不受影响（原地重播语义保留）；非汽水来源的播放行为不变",
   "history": [
+    {
+      "version": "1.4.66",
+      "desc": "修复\n- 蓝牙耳机/音箱接入或断开后声音仍从手机外放：改为重设 AudioOutput.device，让音频后端按新设备重建 sink，播放与进度不中断；不再重建整条播放流（ColorOS Android 16 上销毁渲染中的视频 sink 会 SIGABRT）。\n- MV 沉浸页同步跟随系统默认输出设备，避免音乐已切蓝牙而 MV 仍在手机外放。"
+    },
+    {
+      "version": "1.4.65",
+      "desc": "新增\n- 蓝牙耳机/音箱接入或断开时自动重建播放流，声音立即跟随新设备，无需手动暂停再播放（Android）。\n- MV 播放页同样支持切换蓝牙后按原进度继续播放。"
+    },
+    {
+      "version": "1.4.64",
+      "desc": "修复\n- 播放：歌曲没播完就结束的问题。收紧「播完」判定：只在真正到结尾才切下一首，不再用平台元数据时长误判、不再给 EOF 型错误留过大的尾部余量；时长 <=3s 的短歌不再因边界条件提前切换。\n- 下载/缓存：下载时校验 Content-Length 与实际收到字节数，截断的下载不再当成完整文件（避免残缺音频被播放或离线缓存，导致播放提前结束）。\n- 桌面：点击托盘「退出」不再要等很久。脚本 worker / 数据库 worker 收尾改为短超时不阻塞，退出前停止播放器与定时器，持久化完成后直接退出进程。"
+    },
+    {
+      "version": "1.4.63",
+      "desc": "新增\n- Android 升级下载后台保活：下载更新包时开启前台服务（dataSync）+ WakeLock，切后台/锁屏不再被系统冻结导致下载超时；Android 8.0+ 通知栏显示下载进度\n- 后台停滞按暂停处理，不再误判线路失败而烧完镜像；回到前台自动续传当前线路，下载结束/失败/取消即释放\n- Android 14 声明 FOREGROUND_SERVICE_DATA_SYNC 权限（主流 + 车机特供）\n\n优化\n- 更新说明弹层只展示本次版本改动，不再叠加历史版本"
+    },
     {
       "version": "1.4.62",
       "desc": "新增\n- 收藏歌单离线缓存：收藏里的歌听过一遍就自动把音频和歌词存到本地，下次播放直接本地起播（不再等取链），歌词同时上屏\n- 手动缓存整张歌单：「我的歌单」长按歌单菜单选「缓存全部曲目」，或打开歌单点标题旁的「缓存」胶囊，一次把整张存下来\n- 设置页新增「离线缓存」区块：总开关、已缓存首数与占用、容量上限（1/2/4/8 GB）、缓存全部收藏、一键清理\n\n说明\n- 只缓存收藏列表里听过的歌，没听的不占空间；不再一开开关就把几百首的歌单全量拉下来\n- 缓存按歌曲 uid 记账（平台直链会过期，不能按 URL 存），容量超限按最近最少使用淘汰，被淘汰的曲目不会在同一轮里反复重下\n- 下载走串行队列，一次只下一首，切歌时让出带宽 15 秒；单步 5 分钟超时，连续 5 次失败自动停下\n- 缓存音质固定为 high，避免占满存储；本地没命中时行为与之前完全一致"
@@ -256,12 +272,12 @@
     }
   ],
   "downloads": {
-    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.66/FuruiMusic-windows-x64.zip",
-    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.66/FuruiMusic-linux-x86_64.AppImage",
-    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.66/FuruiMusic-macos-x86_64.zip",
-    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.66/FuruiMusic-android-arm64-v8a.apk",
-    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.66/FuruiMusic-android-arm64-v8a-signed.apk",
-    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.66/FuruiMusic-carcompat-netease-arm64-v8a.apk",
-    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.66/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
+    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-windows-x64.zip",
+    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-linux-x86_64.AppImage",
+    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-macos-x86_64.zip",
+    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-android-arm64-v8a.apk",
+    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-android-arm64-v8a-signed.apk",
+    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-carcompat-netease-arm64-v8a.apk",
+    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
   }
 }
