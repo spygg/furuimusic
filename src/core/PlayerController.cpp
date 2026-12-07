@@ -1179,7 +1179,7 @@ void PlayerController::playNextInQueue()
 }
 
 // allowRecommend=true（用户点下一首 / 播完自动切歌）时：
-//   1) 汽水漫游开启且当前是汽水果 → 交给 AppController 按当前歌取推荐；
+//   1) 汽水漫游开启且当前是汽水果 → 交给 AppController 按当前歌取推荐（不限队列位置）；
 //   2) 顺序播放走到队列末尾 → 也交给 AppController 取推荐续上。
 // allowRecommend=false 只用于「推荐已经插好，继续推进」和「推荐失败后的兜底」，
 // 避免同一次切歌反复请求推荐。
@@ -1201,11 +1201,12 @@ void PlayerController::advance(bool allowRecommend)
         emit recommendationNeeded();
         return;
     }
-    // 汽水官方 App 的行为：歌单/电台播完不会停，而是按最后一首一直推荐下去。
-    // 只在队列尾部触发，避免每首后面都插 10 首；汽水歌即使在歌单上下文、
-    // 即使 roamMode 关着也续播（qishuiRoam 默认开）。
-    if (allowRecommend && m_currentIndex + 1 >= m_queue.size()
-        && cur.source == QLatin1String("qishui") && !cur.sourceId.isEmpty()
+    // 汽水官方 App 的行为：播完一首就按这首一直推荐下去（歌单/电台都不停）。
+    // 只要当前是汽水果就交给 AppController 取推荐，不再要求走到队列尾，
+    // 也不看播放模式：官方歌单往往只有几首，随机/列表循环按队列取歌会永远
+    // 在原地打转、一辈子触发不了队尾的漫游。非 allowRecommend 的推进
+    // （推荐插好后的续推、失败兜底）不触发，避免同一次切歌反复请求。
+    if (allowRecommend && cur.source == QLatin1String("qishui") && !cur.sourceId.isEmpty()
         && Settings::boolean(QStringLiteral("qishuiRoam"), true)) {
         emit recommendationNeeded();
         return;
