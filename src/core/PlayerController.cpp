@@ -1211,6 +1211,10 @@ void PlayerController::advance(bool allowRecommend)
         emit recommendationNeeded();
         return;
     }
+    if (allowRecommend && cur.source == QLatin1String("qishui"))
+        qInfo("汽水果未漫游：sourceId=%s qishuiRoam=%d",
+              qUtf8Printable(cur.sourceId),
+              int(Settings::boolean(QStringLiteral("qishuiRoam"), true)));
 
     int nextIndex = m_currentIndex;
     switch (m_mode) {
