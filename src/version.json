@@ -1,7 +1,11 @@
 {
-  "version": "1.4.67",
-  "desc": "新增\n- 汽水音乐一律自动漫游下一首：不管当前播放模式（顺序/列表循环/随机），汽水歌播完就按这首取相似歌续播，与汽水官方 App 行为一致\n- 此前汽水漫游只在队列末尾触发，而官方歌单往往只有几首，随机/列表循环按队列取歌永远到不了队尾，只能在几首歌里原地打转；现在这条路彻底打通\n- 单曲循环不受影响（原地重播语义保留）；非汽水来源的播放行为不变",
+  "version": "1.4.68",
+  "desc": "修复\n- 车机/平板切分屏时播放页工具栏整体上移：底部留白原先按宽度分档（宽屏 14dp、单栏 18dp），而分屏只改宽度不改高度，两套版式切换时控件位置跟着跳；现底部留白只按高度取值，横屏与分屏共用同一数值\n- 宽屏播放页的进度条与播放控件改为固定在左列底边，不再随居中封面列上下浮动；切换分屏前后控件落在同一条线上，横屏一侧位置保持不变\n- 进度行槽位 34→36（滑条 18 + 间距 2 + 时间 16），时间行不再被压出槽位；单栏控件槽改取按钮实际高度，按钮下方不再多垫 2dp\n\n优化\n- 设置页诊断快照新增播放页布局度量（控件行底边到页面底边的实际像素、宽屏/单栏/多窗口判定），这类差几 dp 的布局问题可直接读数定位\n\n构建\n- Android 构建脚本显式传入与 QT_HOST_PATH 同源的 QT_HOST_PATH_CMAKE_DIR，修复宿主 Qt 版本混用时 configure 直接失败",
   "history": [
+    {
+      "version": "1.4.67",
+      "desc": "新增\n- 汽水音乐一律自动漫游下一首：不管当前播放模式（顺序/列表循环/随机），汽水歌播完就按这首取相似歌续播，与汽水官方 App 行为一致\n- 此前汽水漫游只在队列末尾触发，而官方歌单往往只有几首，随机/列表循环按队列取歌永远到不了队尾，只能在几首歌里原地打转；现在这条路彻底打通\n- 单曲循环不受影响（原地重播语义保留）；非汽水来源的播放行为不变"
+    },
     {
       "version": "1.4.66",
       "desc": "修复\n- 蓝牙耳机/音箱接入或断开后声音仍从手机外放：改为重设 AudioOutput.device，让音频后端按新设备重建 sink，播放与进度不中断；不再重建整条播放流（ColorOS Android 16 上销毁渲染中的视频 sink 会 SIGABRT）。\n- MV 沉浸页同步跟随系统默认输出设备，避免音乐已切蓝牙而 MV 仍在手机外放。"
@@ -272,12 +276,12 @@
     }
   ],
   "downloads": {
-    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-windows-x64.zip",
-    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-linux-x86_64.AppImage",
-    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-macos-x86_64.zip",
-    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-android-arm64-v8a.apk",
-    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-android-arm64-v8a-signed.apk",
-    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-carcompat-netease-arm64-v8a.apk",
-    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.67/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
+    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-windows-x64.zip",
+    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-linux-x86_64.AppImage",
+    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-macos-x86_64.zip",
+    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-android-arm64-v8a.apk",
+    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-android-arm64-v8a-signed.apk",
+    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-carcompat-netease-arm64-v8a.apk",
+    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
   }
 }
