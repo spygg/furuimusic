@@ -57,6 +57,12 @@ Item {
     // 控件 62 + 间距与边距 30 已经超过可用高度，ColumnLayout 会把控件压到首选高度以下，
     // 实测主按钮被底部标签栏切掉一半。这里按高度再收一档，保证主按钮始终完整可点。
     readonly property bool ultraTiny: !root.wide && root.height < 340
+    // 进度/控件那条到底边留多少 —— 只按「高度」决定，绝不看宽度。
+    // 车机分屏是「高度不变、宽度减半」：以前宽屏版式给 14、单栏版式给 18，
+    // 切分屏的瞬间整条工具栏就往上跳一截（真机反馈「播放工具条感觉上移了」）。
+    // 这里直接取横屏那套数值（矮窗 8 / 其余 14），两个版式共用 —— 横屏保持不变，
+    // 分屏收敛到和横屏完全同一位置。
+    readonly property int bottomGap: root.height < 420 ? 8 : 14
     // 页面自带封面氛围底。移动端外壳已在根层铺了一层覆盖整窗的 Backdrop（含侧栏区域），
     // 这里必须关掉，否则侧栏右侧会出现一条接缝、左右封面还可能错位。
     // 设置页「封面作为歌词背景」关掉后整页统一用纯主题底色。
@@ -116,6 +122,30 @@ Item {
         if (app.playMode === 2) return "repeatOne"
         if (app.playMode === 3) return "shuffle"
         return "repeat"
+    }
+
+    // 现场诊断：把「控件行底边 → 页面底边」的真实距离量出来（设置页可一键复制）。
+    // 车机分屏是「高度不变、宽度减半」，两种版式的这段距离必须相等；
+    // 以后再报「工具栏上移/下移」，看这两个数就能直接定位，不必再靠照片估算。
+    function diagMetrics() {
+        const out = {
+            "pl.wide": root.wide,
+            "pl.splitSingle": root.splitSingle,
+            "pl.compactTiny": root.compactTiny,
+            "pl.ultraTiny": root.ultraTiny,
+            "pl.multiWindow": root.inMultiWindow,
+            "pl.bottomGap": root.bottomGap,
+            "pl.aspect": root.height > 0 ? Math.round(root.width / root.height * 100) / 100 : 0
+        }
+        if (wideControlsLoader.item) {
+            const p = wideControlsLoader.mapToItem(root, 0, 0)
+            out["pl.wideCtrlGap"] = Math.round(root.height - (p.y + wideControlsLoader.height))
+        }
+        if (compactControlsLoader.item) {
+            const p = compactControlsLoader.mapToItem(root, 0, 0)
+            out["pl.compactCtrlGap"] = Math.round(root.height - (p.y + compactControlsLoader.height))
+        }
+        return out
     }
 
     // ================= 背景：封面模糊 + 主题纱 =================
@@ -311,7 +341,9 @@ Item {
             // 尤其明显，封面左边缘正好穿过按钮）。统一留到 62dp，与紧凑版式一致，
             // 顺带让右栏歌词也不再贴住右上角按钮。
             anchors.topMargin: root.height < 420 ? 14 : 62
-            anchors.bottomMargin: root.height < 420 ? 8 : 14
+            // 底部只留一点呼吸：车机横屏/分屏时内容区底边已经由平台安全区让出，
+            // 这里再加大边距，控件就会离系统栏越来越远（分屏切换时看着像整条上浮）。
+            anchors.bottomMargin: root.bottomGap
             visible: root.wide
 
             // 封面边长：由「左列宽度」和「扣除信息区后的剩余高度」共同决定，避免小窗口把按钮挤出去。
@@ -320,8 +352,8 @@ Item {
             // 底部主播放按钮被裁掉一截。改成读 Loader 的真实高度，加载前后都有保守兜底。
             readonly property bool shortRow: height < 520
             readonly property real metaH: wideMetaLoader.item ? wideMetaLoader.item.implicitHeight : (widePane.shortRow ? 89 : 89)
-            readonly property real ctrlH: wideControlsLoader.item ? wideControlsLoader.item.implicitHeight : (widePane.shortRow ? 72 : 86)
-            readonly property real reserved: widePane.metaH + (widePane.shortRow ? 6 : 10) + 34
+            readonly property real ctrlH: wideControlsLoader.item ? wideControlsLoader.item.implicitHeight : (widePane.shortRow ? 60 : 66)
+            readonly property real reserved: widePane.metaH + (widePane.shortRow ? 6 : 10) + 36
                                              + (widePane.shortRow ? 6 : 10) + widePane.ctrlH + 10
             // 短屏（手机横屏 336dp 高）里封面再占 84 会把最后的控件行挤出可视区，
             // 下限收到 60；其余高度按可用高度反推，保证整列放得下。
@@ -338,11 +370,44 @@ Item {
                     Layout.preferredWidth: Math.max(300, Math.min(widePane.coverSide + 24, widePane.width * 0.46))
                     Layout.fillHeight: true
 
-                    // 横屏（尤其手机横屏高度有限）左侧内容可能超出可用高度，
-                    // 用 Flickable 承载，放得下时垂直居中，放不下时可滚动 + 显示滚动条
+                    // ---- 底部固定块：进度 + 控件 ----
+                    // 必须锚在左列底边，不能跟着上面那列内容一起居中：窗口一变形态
+                    // （车机横屏 → 分屏，高度不变、宽度减半），内容列高度变了、居中偏移
+                    // 也跟着变，控件就会整体上下浮 —— 真机反馈「分屏后播放工具条上移」。
+                    // 单栏版式本来就把这两行固定在 ColumnLayout 底部，这里同样固定，
+                    // 于是两种版式的控件行底边落在同一条线上（都距页面底 bottomGap）。
+                    Column {
+                        id: wideFooterCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        spacing: widePane.shortRow ? 6 : 10
+
+                        Loader {
+                            width: parent.width
+                            // 与单栏版式一致取 36（滑条 18 + 间距 2 + 时间 16）：
+                            // 写 34 会把时间行压出槽位，控件行也跟着差 2dp。
+                            height: 36
+                            sourceComponent: progressComp
+                        }
+
+                        Loader {
+                            id: wideControlsLoader
+                            width: parent.width
+                            // 控件行高度按内容实际给位；写死会把行挤出 Loader 被裁掉
+                            height: item ? item.implicitHeight : (widePane.shortRow ? 60 : 66)
+                            sourceComponent: controlsComp
+                        }
+                    }
+
+                    // 封面 + 元信息：占据底部块上方的剩余区域。放得下时整体垂直居中，
+                    // 放不下（手机横屏 / 极矮窗）时可滚动 + 显示滚动条。
                     Flickable {
                         id: leftFlick
-                        anchors.fill: parent
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.bottom: wideFooterCol.top
                         contentWidth: width
                         contentHeight: leftCol.height
                         clip: true
@@ -368,24 +433,6 @@ Item {
                                 // 多出来的部分会直接压在下面的歌词/进度上；按内容实际高度给位
                                 height: item ? item.implicitHeight : (widePane.shortRow ? 56 : 72)
                                 sourceComponent: metaComp
-                            }
-
-                            Item { width: 1; height: widePane.shortRow ? 6 : 10 }
-
-                            Loader {
-                                width: parent.width
-                                height: 34
-                                sourceComponent: progressComp
-                            }
-
-                            Item { width: 1; height: widePane.shortRow ? 6 : 10 }
-
-                            Loader {
-                                id: wideControlsLoader
-                                width: parent.width
-                                // 控件行高度按内容实际给位；写死会把行挤出 Loader 被 Flickable 裁掉
-                                height: item ? item.implicitHeight : (widePane.shortRow ? 72 : 86)
-                                sourceComponent: controlsComp
                             }
                         }
                     }
@@ -416,7 +463,9 @@ Item {
                 z: 5
                 sourceComponent: volPopupComp
                 x: wideLeft.x + (wideLeft.width - width) / 2
-                y: (leftCol.y - leftFlick.contentY + wideControlsLoader.y) - height - 8
+                // 控件行现在挂在左列的底部固定块里（不在滚动容器内），
+                // 弹层位置随之改成按固定块算，跟着底部走而不是跟着滚动偏移。
+                y: wideLeft.y + wideFooterCol.y + wideControlsLoader.y - height - 8
             }
         }
 
@@ -426,7 +475,15 @@ Item {
         Item {
             id: compactPane
             anchors.fill: parent
-            anchors.margins: root.ultraTiny ? 10 : (root.compactTiny ? 12 : 18)
+            // 左右留白按窗口大小分三档；四边不再用统一的 anchors.margins，
+            // 因为底部要单独处理：车机分屏时内容区底边已由平台安全区让出，
+            // 再叠 18dp 页面边距，控件就会离系统 dock 明显偏上（横屏↔分屏切换
+            // 时整条进度/控件行看起来往上挪了一截，真机反馈）。
+            anchors.leftMargin: root.ultraTiny ? 10 : (root.compactTiny ? 12 : 18)
+            anchors.rightMargin: anchors.leftMargin
+            // 与宽屏版式共用 root.bottomGap：车机分屏（高度不变、宽度减半）时
+            // 版式从双栏切成单栏，如果这里改按宽度给 18dp，工具栏会整条上移。
+            anchors.bottomMargin: root.bottomGap
             // 顶部留白：标题（元信息）落在工具条按钮下方一点即可。
             // 工具条 button topMargin 10 + 48 触控高 = 底部约 58dp，标题 62dp 留 4dp 间隙。
             // 旧值 72/74 是按工具条 margins 22 算的，工具条收上去后这里会空出一大块白
@@ -672,8 +729,12 @@ Item {
                 }
 
                 Loader {
+                    id: compactControlsLoader
                     Layout.fillWidth: true
-                    Layout.preferredHeight: root.ultraTiny ? 50 : 62
+                    // 高度取控件行实际高度：写死 62 会在按钮行下方多垫 2dp
+                    // （主按钮 60），与宽屏那侧的取法不一致，切换分屏时也会差一格。
+                    Layout.preferredHeight: item ? item.implicitHeight
+                                                 : (root.ultraTiny ? 46 : 60)
                     sourceComponent: controlsComp
                 }
             }

@@ -131,6 +131,12 @@ Item {
                     ? libraryPage.diagMetrics() : null
         for (const k in lib)
             out[k] = lib[k]
+        // 播放页同理：只有它在前台时，「控件行到页面底边」的距离才有意义
+        // （车机分屏与横屏这个值必须相等）。
+        const pl = (pageStack.currentIndex === 1 && playerPageMobile.diagMetrics)
+                   ? playerPageMobile.diagMetrics() : null
+        for (const k in pl)
+            out[k] = pl[k]
         return out
     }
 
