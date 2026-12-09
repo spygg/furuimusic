@@ -38,6 +38,12 @@ if not defined QTV (
 )
 set "QT_ANDROID=%QTROOT%\%QTV%\android_arm64_v8a"
 set "QT_HOST=%QTROOT%\%QTV%\mingw_64"
+rem Qt 6.11's Qt6Dependencies.cmake hard-fails with "please set the
+rem QT_HOST_PATH_CMAKE_DIR cache variable" when the host kit lives under a
+rem different version dir than the target kit (mixed installs on this box:
+rem android 6.11.1 + host 6.11.3 in a stale cache). Passing it explicitly keeps
+rem configure deterministic regardless of what the cache held before.
+set "QT_HOST_CMAKE=%QT_HOST%\lib\cmake"
 set "CMAKE_DIR=%QTROOT%\Tools\CMake_64\bin"
 set "NINJA_DIR=%QTROOT%\Tools\Ninja"
 
@@ -83,6 +89,7 @@ cmake -S "%SRC%" -B "%ROOT%\build\android_qt6" -G Ninja ^
     -DCMAKE_BUILD_TYPE=Release ^
     -DCMAKE_PREFIX_PATH="%QT_ANDROID%" ^
     -DQT_HOST_PATH="%QT_HOST%" ^
+    -DQT_HOST_PATH_CMAKE_DIR="%QT_HOST_CMAKE%" ^
     -DCMAKE_TOOLCHAIN_FILE="%ANDROID_NDK_ROOT%\build\cmake\android.toolchain.cmake" ^
     -DANDROID_ABI=arm64-v8a ^
     -DANDROID_PLATFORM=android-23 ^
