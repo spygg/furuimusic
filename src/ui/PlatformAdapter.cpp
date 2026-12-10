@@ -463,6 +463,10 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
     // m_lastSafeTop 的更新），并让 QML 用 osSafeTop 显式覆盖自动绑定。
     const QInputMethod *ime = QGuiApplication::inputMethod();
     const bool imeVisible = ime && ime->isVisible();
+    // 分屏/多窗口判定只算一次：refreshInsets 被 IME/旋转/几何变化反复触发，
+    // 每处 JNI 往返都要单独付一次代价；而且这份值要同时喂给「底部差额」判定与日志，
+    // 两处各查一次还可能拿到不一致的瞬时结果。
+    const bool multiWin = window ? isMultiWindow(window) : false;
 #if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     // ---- Android：顶部边距用「JNI 系统状态栏 − Qt 已让出高度」补差额，绝不恒为 0 ----
     // 之前 f34967e 把边距全设 0，只适合 Qt 已把窗口摆到状态栏下沿的机型；在强制
@@ -491,6 +495,7 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
             m_lastOsLeft = ai.left;
             m_lastOsTop = ai.top;
             m_lastOsRight = ai.right;
+            m_lastOsBottom = ai.bottom;
             m_insetRetries = 0;
         } else if (m_insetRetries < 6) {
             ++m_insetRetries;
@@ -592,19 +597,40 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
             // edge-to-edge 时 Qt 不让出导航栏、availableGeometry 也等于整屏，
             // 底部边距恒 0 —— 三键导航条直接盖住播放页底部那排控制键（真机截图）。
             // 差额 = 导航栏高度 − Qt 已让出/已内缩的高度；IME 弹出时后面会清零。
-            qreal qtInsetBottom = qMax(0.0, static_cast<qreal>(screenH - window->y()
-                                                                - window->height()));
+            //
+            // 「窗口在屏幕上的真实底边」必须带上表面原点（m_surfaceOffsetTop）：
+            // 车机/部分 ROM 让出系统栏的方式就是把整个表面下移，Qt 的 y() 恒 0、
+            // height() 照旧报全屏，只减 window->y() 永远算出 0，底部那截就被裁掉。
+            const qreal surfaceBottom = static_cast<qreal>(window->y())
+                                        + m_surfaceOffsetTop + window->height();
+            qreal qtInsetBottom = qMax(0.0, static_cast<qreal>(screenH) - surfaceBottom);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
             qtInsetBottom = qMax(qtInsetBottom,
                                  static_cast<qreal>(window->safeAreaMargins().bottom()));
 #endif
-            const qreal missingBottom = ai.bottom - qtInsetBottom;
-            if (missingBottom > 1.0)
-                b = qMin(missingBottom, ai.bottom);
-            // 表面被 ROM 下移后 Qt 窗口高度不变，内容的底部 m_surfaceOffsetTop 那一截
-            // 溢出到屏幕外——底部控件被裁就是它。补同等 inset，让外壳收回来。
-            if (m_surfaceOffsetTop > 1.0)
-                b = qMax(b, m_surfaceOffsetTop);
+            qreal missingBottom = ai.bottom - qtInsetBottom;
+            // 真正溢出屏幕外的那一截：表面被下移、窗口高度却没变，内容探出屏幕底。
+            // 这部分与系统栏无关，任何时候都要收回来。
+            const qreal overflowBottom = qMax(0.0, surfaceBottom - screenH);
+            // ---- 分屏 / 多窗口：只按溢出补，绝不按 ai.bottom 补 ----
+            // Android 多窗口下窗口由系统摆放，系统保证应用内容不被自己的系统栏盖住；
+            // 但车机 ROM（比亚迪 HC-7924190AC 实测 Android 10）分屏后仍把底部 dock
+            // 当 systemBars 上报，差额算法就凭空补 45dp —— 整页（不只播放页）往上跳
+            // 一截；退出分屏后 ROM 还报旧值，界面就再也回不去横屏的正常位置。
+            if (multiWin)
+                missingBottom = overflowBottom;
+            // ---- 系统已通过「可用区」让出底部：不补 ----
+            // availableGeometry 比整屏矮，说明系统把窗口摆在了可用区内（车机把底部
+            // dock 从可用区里扣掉了），窗口底边根本没伸进系统栏，再补就是双重让出。
+            // 手机 edge-to-edge（targetSdk 35）的 avail 等于整屏，不会命中这条。
+            if (missingBottom > 1.0 && window->screen()) {
+                const QRect avail = window->screen()->availableGeometry();
+                const qreal availBottom = static_cast<qreal>(avail.y() + avail.height());
+                if (avail.height() < screenH && surfaceBottom <= availBottom + 1.0)
+                    missingBottom = 0;
+            }
+            b = qMax(missingBottom > 1.0 ? qMin(missingBottom, ai.bottom) : 0.0,
+                     overflowBottom);
         }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
         // 安全区异步上报（旋转、系统栏显隐），每个窗口只接一次监听触发重算。
@@ -697,15 +723,56 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
         l = t = r = b = 0;
     }
 
+    // ---- 分屏 / 多窗口状态迁移：单独留一行 ----
+    // 车机上「切分屏后整页上移、切回横屏也不恢复」时，系统可能只改了
+    // isInMultiWindowMode() 与系统栏上报值，窗口矩形一模一样 —— 纯几何日志抓不到。
+    // 这一行把状态迁移与当时的现场拼在一起（[UI] 前缀，/logs?filter=UI 可直接筛）。
+    if (window && int(multiWin) != m_lastMulti) {
+        m_lastMulti = int(multiWin);
+        const QRect mScr = window->screen() ? window->screen()->geometry() : QRect();
+        const QRect mAv = window->screen() ? window->screen()->availableGeometry() : QRect();
+        // 「表面真实底边」溢出屏幕多少：分屏后整页上移如果是这个数在变，
+        // 说明是 ROM 把表面挪了，而不是差额算法多补了边距。
+        const qreal mSurfaceBottom = static_cast<qreal>(window->y()) + m_surfaceOffsetTop
+                                     + window->height();
+        const qreal mOverflow = qMax(0.0, mSurfaceBottom
+                                              - static_cast<qreal>(mScr.height()));
+        qInfo("[UI] 分屏切换 multi=%d win=%dx%d@%d,%d scr=%dx%d avail=%dx%d@%d,%d "
+              "srf=%.0f/%.0f value=%.0f/%.0f os=%d/%d/%d/%d safe=%.0f/%.0f/%.0f -> %d,%d,%d,%d",
+              int(multiWin), window->width(), window->height(),
+              window->x(), window->y(), mScr.width(), mScr.height(),
+              mAv.width(), mAv.height(), mAv.x(), mAv.y(),
+              m_surfaceOffsetTop, m_surfaceOffsetLeft, mOverflow, mSurfaceBottom,
+              int(m_lastOsLeft), int(m_lastOsTop), int(m_lastOsRight), int(m_lastOsBottom),
+              m_lastSafeTop, m_lastSafeLeft, m_lastSafeRight,
+              int(l), int(t), int(r), int(b));
+#if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        __android_log_print(ANDROID_LOG_INFO, "FuruiInsets",
+                            "[UI] 分屏切换 multi=%d win=%dx%d@%d,%d scr=%dx%d avail=%dx%d "
+                            "os=%d/%d/%d/%d safe=%.0f/%.0f/%.0f -> %d,%d,%d,%d",
+                            int(multiWin), window->width(), window->height(),
+                            window->x(), window->y(), mScr.width(), mScr.height(),
+                            mAv.width(), mAv.height(),
+                            int(m_lastOsLeft), int(m_lastOsTop),
+                            int(m_lastOsRight), int(m_lastOsBottom),
+                            m_lastSafeTop, m_lastSafeLeft, m_lastSafeRight,
+                            int(l), int(t), int(r), int(b));
+#endif
+    }
     // 窗口几何变化（旋转、分屏、键盘）单独留一行，和安全区值分开看，
     // 便于判断「留白是系统栏占的」还是「Qt 自己把窗口挪下去了」
     if (window && window->geometry() != m_lastGeom) {
         m_lastGeom = window->geometry();
         const QRect scr = window->screen() ? window->screen()->geometry() : QRect();
+        const QRect av = window->screen() ? window->screen()->availableGeometry() : QRect();
         QQuickItem *c = window->contentItem();
-        qInfo("geom: win=%d,%d %dx%d screen=%dx%d dpr=%.2f content=%d,%d %dx%d",
+        // 旋转/分屏/键盘三种变化都走这里：avail 与 multi 必须一起打，否则
+        // 「窗口没变、可用区变了」这类只有 ROM 知道的变化会完全不留痕。
+        qInfo("[UI] geom: win=%d,%d %dx%d screen=%dx%d avail=%dx%d@%d,%d multi=%d dpr=%.2f "
+              "content=%d,%d %dx%d",
               window->x(), window->y(), window->width(), window->height(),
-              scr.width(), scr.height(), window->devicePixelRatio(),
+              scr.width(), scr.height(), av.width(), av.height(), av.x(), av.y(),
+              int(multiWin), window->devicePixelRatio(),
               c ? int(c->x()) : -1, c ? int(c->y()) : -1,
               c ? int(c->width()) : -1, c ? int(c->height()) : -1);
         // 旋转后系统栏状态有过渡期：刚转过去的一瞬间 statusBars 可能报 0（bar 还在
@@ -749,21 +816,36 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
         return;
     s_firstInsetsLog = false;
     // 每次安全区变化都留一行：现场排查「界面被挤到顶部 / 留白太大」时，
-    // 一眼能看出是窗口被压扁、系统栏占位，还是两套算法给出了不同答案
-    qInfo("insets: win=%dx%d at %d,%d os=%d,%d,%d safeT/L/R=%.0f/%.0f/%.0f ime=%d src=%s srf=%.0f/%.0f -> %d,%d,%d,%d",
-          window ? int(window->width()) : -1, window ? int(window->height()) : -1,
-          window ? window->x() : -1, window ? int(window->y()) : -1,
-          int(m_lastOsLeft), int(m_lastOsTop), int(m_lastOsRight),
-          m_lastSafeTop, m_lastSafeLeft, m_lastSafeRight,
-          int(imeVisible),
-          fromPlatform ? "os" : "fallback",
-          m_surfaceOffsetTop, m_surfaceOffsetLeft,
-          int(l), int(t), int(r), int(b));
+    // 一眼能看出是窗口被压扁、系统栏占位，还是两套算法给出了不同答案。
+    // multi / ignoreB / avail 必须一起打：
+    //   multi=1  → 分屏，底部差额已按「溢出」重算（车机 ROM 仍上报 dock 高度）
+    //   ignoreB=1 → 用户开了「忽略底部安全区」，最终底部边距被 QML 强制 0
+    //   avail    → 系统可用区，比整屏矮说明系统自己让出了系统栏，不该再补
+    {
+        const QRect iScr = window && window->screen() ? window->screen()->geometry() : QRect();
+        const QRect iAv = window && window->screen() ? window->screen()->availableGeometry()
+                                                     : QRect();
+        const int ignoreB = Settings::boolean(QStringLiteral("ignoreBottomInset"), false) ? 1 : 0;
+        qInfo("[UI] insets: win=%dx%d at %d,%d scr=%dx%d avail=%dx%d@%d,%d "
+              "os=%d,%d,%d,%d safeT/L/R=%.0f/%.0f/%.0f ime=%d src=%s srf=%.0f/%.0f "
+              "multi=%d ignoreB=%d -> %d,%d,%d,%d",
+              window ? int(window->width()) : -1, window ? int(window->height()) : -1,
+              window ? window->x() : -1, window ? int(window->y()) : -1,
+              iScr.width(), iScr.height(), iAv.width(), iAv.height(), iAv.x(), iAv.y(),
+              int(m_lastOsLeft), int(m_lastOsTop), int(m_lastOsRight), int(m_lastOsBottom),
+              m_lastSafeTop, m_lastSafeLeft, m_lastSafeRight,
+              int(imeVisible),
+              fromPlatform ? "os" : "fallback",
+              m_surfaceOffsetTop, m_surfaceOffsetLeft,
+              int(multiWin), ignoreB,
+              int(l), int(t), int(r), int(b));
+    }
 #if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     // Logger 会把 qInfo 劫持到 furui.log（release 包拿不到），真机排查时直接
     // 同时打一份到 logcat：adb logcat -s FuruiInsets
     __android_log_print(ANDROID_LOG_INFO, "FuruiInsets",
-                        "win=%dx%d at %d,%d os=%d,%d,%d safeT/L/R=%.0f/%.0f/%.0f ime=%d src=%s srf=%.0f/%.0f -> %d,%d,%d,%d",
+                        "[UI] insets: win=%dx%d at %d,%d os=%d,%d,%d safeT/L/R=%.0f/%.0f/%.0f "
+                        "ime=%d src=%s srf=%.0f/%.0f multi=%d -> %d,%d,%d,%d",
                         window ? int(window->width()) : -1, window ? int(window->height()) : -1,
                         window ? window->x() : -1, window ? int(window->y()) : -1,
                         int(m_lastOsLeft), int(m_lastOsTop), int(m_lastOsRight),
@@ -771,6 +853,7 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
                         int(imeVisible),
                         fromPlatform ? "os" : "fallback",
                         m_surfaceOffsetTop, m_surfaceOffsetLeft,
+                        int(multiWin),
                         int(l), int(t), int(r), int(b));
 #endif
     m_insetLeft = l;
@@ -781,6 +864,32 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
     m_emittedSafeLeft = m_lastSafeLeft;
     m_emittedSafeRight = m_lastSafeRight;
     m_emittedOsTop = m_lastOsTop;
+    {
+        // 诊断快照：分屏/旋转后「整页上移」到底是边距多补还是窗口没恢复，
+        // 靠这一行数字直接判定（设置页「诊断报告」会带上）。
+        const QRect winRect = window ? window->geometry() : QRect();
+        const QRect scr = (window && window->screen())
+                              ? window->screen()->geometry() : QRect();
+        const QRect av = (window && window->screen())
+                              ? window->screen()->availableGeometry() : QRect();
+        m_diag = QStringLiteral("win=%1x%2@%3,%4 scr=%5x%6@%7,%8 avail=%9x%10@%11,%12 "
+                                "srf=%13/%14 os=%15/%16/%17/%18 safe=%19/%20/%21 "
+                                "-> %22/%23/%24/%25 multi=%26 ignoreB=%27")
+                     .arg(winRect.width()).arg(winRect.height())
+                     .arg(winRect.x()).arg(winRect.y())
+                     .arg(scr.width()).arg(scr.height())
+                     .arg(scr.x()).arg(scr.y())
+                     .arg(av.width()).arg(av.height())
+                     .arg(av.x()).arg(av.y())
+                     .arg(int(m_surfaceOffsetTop)).arg(int(m_surfaceOffsetLeft))
+                     .arg(int(m_lastOsLeft)).arg(int(m_lastOsTop))
+                     .arg(int(m_lastOsRight)).arg(int(m_lastOsBottom))
+                     .arg(int(m_lastSafeTop)).arg(int(m_lastSafeLeft))
+                     .arg(int(m_lastSafeRight))
+                     .arg(int(l)).arg(int(t)).arg(int(r)).arg(int(b))
+                     .arg(multiWin ? 1 : 0)
+                     .arg(Settings::boolean(QStringLiteral("ignoreBottomInset"), false) ? 1 : 0);
+    }
     emit insetsChanged();
 }
 

@@ -49,6 +49,10 @@ class PlatformAdapter : public QObject {
     Q_PROPERTY(qreal insetTop READ insetTop NOTIFY insetsChanged)
     Q_PROPERTY(qreal insetRight READ insetRight NOTIFY insetsChanged)
     Q_PROPERTY(qreal insetBottom READ insetBottom NOTIFY insetsChanged)
+    // 最近一次安全区计算的现场快照（窗口/屏幕/可用区/表面偏移/系统上报值/最终边距/
+    // 是否多窗口）。「切换分屏后整页上移」「退出分屏回不到原位」这类问题只能靠它定位：
+    // 是边距多补了，还是窗口本身没恢复全屏，一眼可辨。设置页诊断面板会带上这一行。
+    Q_PROPERTY(QString insetsDiag READ insetsDiag NOTIFY insetsChanged)
     // Qt 自行对窗口内容区做的安全区内缩量（safeAreaMargins.top，钳制前原值）。
     // insetTop 是「还差多少要由 QML 补」的差额，窗口铺满整屏且 Qt 已内缩时为 0；
     // 但状态栏区域实际被 Qt 从内容区里切掉了这么多，QML 想让背景铺过去必须知道它。
@@ -120,6 +124,7 @@ public:
     qreal osSafeRight() const { return m_lastSafeRight; }
     qreal insetRight() const { return m_insetRight; }
     qreal insetBottom() const { return m_insetBottom; }
+    QString insetsDiag() const { return m_diag; }
 
     // 本地路径转 QML 可用的 file:// URL，避免页面自己拼字符串
     Q_INVOKABLE QUrl toFileUrl(const QString &path) const;
@@ -163,6 +168,7 @@ private:
     qreal m_lastOsLeft = 0;
     qreal m_lastOsTop = 0;
     qreal m_lastOsRight = 0;
+    qreal m_lastOsBottom = 0;
     // Qt safeAreaMargins().top()/left() 的原始值（钳制前），供窗口背景反向延伸覆盖状态栏/挖孔
     qreal m_lastSafeTop = 0;
     qreal m_lastSafeLeft = 0;
@@ -177,6 +183,10 @@ private:
     qreal m_emittedOsTop = 0;
     // 窗口矩形变化时打一行几何日志（旋转/分屏/上下分屏切换时定位问题用）
     QRect m_lastGeom;
+    // 上一次的「分屏/多窗口」判定（-1 = 还没算过）。系统切分屏时窗口矩形可能不变、
+    // 只有这个标志与系统栏上报值变，几何日志抓不到 —— 状态迁移必须单独留痕，
+    // 否则「切分屏后整页上移」在日志里是一片空白。
+    int m_lastMulti = -1;
     // Qt 表面在屏幕上的真实原点（dp）：部分 ROM（逍遥模拟器/比亚迪车机实测）把
     // 整个 Qt 表面下移一个状态栏高度来让出系统栏，但 mFrame 仍报全屏、Qt 自己
     // 不知道（window->x()/y() 恒 0,0）。不把这个偏移算进「已让出」，差额算法
@@ -185,6 +195,8 @@ private:
     // 用 DecorView.getLocationOnScreen 每次刷新 insets 时实测。
     qreal m_surfaceOffsetTop = 0;
     qreal m_surfaceOffsetLeft = 0;
+    // 最近一次 refreshInsets 的现场快照（Q_PROPERTY insetsDiag 的数据源）
+    QString m_diag;
 };
 
 } // namespace Furui

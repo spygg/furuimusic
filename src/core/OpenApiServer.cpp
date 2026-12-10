@@ -3,6 +3,7 @@
 
 #include <QFileInfo>
 #include <QHostAddress>
+#include <QHostInfo>
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -14,6 +15,7 @@
 #include <QRegularExpression>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QUdpSocket>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -90,25 +92,51 @@ bool trustedOrigin(const QByteArray &value, const QByteArray &request)
     return sameHostAsRequest(value, request);     // 本服务自己托管的网页
 }
 
-// 控制端点的 Host 必须指向请求实际到达的本机地址（回环或本机 LAN IP），否则视为可疑。
-// DNS rebinding 攻击下浏览器发出的 Host 是攻击者域名而连接仍落在本机地址上，
-// 这一检查直接挡掉；局域网网页控制台打开 http://<LAN-IP>:port 时 Host 恰好就是
-// 本机在连接上的 localAddress，正常使用不受影响。
+// 控制端点的 Host 校验：只挡「公网域名/公网 IP 却连到了本机」这种 DNS rebinding 形态。
+// 服务本来就只跑在可信内网，手机/平板/车机/电脑用内网 IP（或 .local 主机名）打开控制台，
+// 一律放行 —— 不要再用 socket->localAddress 死磕，多网卡/多出口时它跟 Host 对不上，
+// 表现就是「局域网打开网页能看，点播放却 403」。
+bool isPrivateOrLocalV4(const QHostAddress &addr)
+{
+    if (addr.protocol() != QAbstractSocket::IPv4Protocol) return false;
+    if (addr.isLoopback() || addr.isLinkLocal()) return true;
+    const QString ip = addr.toString();
+    if (ip.startsWith(QLatin1String("10.")) || ip.startsWith(QLatin1String("192.168.")))
+        return true;
+    if (ip.startsWith(QLatin1String("172."))) {
+        const int second = ip.section(QLatin1Char('.'), 1, 1).toInt();
+        return second >= 16 && second <= 31;
+    }
+    return false;
+}
+
 bool trustedControlHost(const QByteArray &request, QTcpSocket *socket)
 {
     const QString hostPort = hostHeaderOf(request);
-    if (hostPort.isEmpty()) return true;      // 无 Host 的原始 HTTP 工具，交给 token 闸门
+    if (hostPort.isEmpty()) return true;      // 无 Host 的原始 HTTP 工具直接放行
     const QString host = QUrl(QStringLiteral("http://") + hostPort).host();
     if (host.isEmpty()) return false;
     if (host.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0) return true;
     const QHostAddress addr(host);
-    if (addr.isNull()) return false;
-    // 与本连接实际到达的本机地址比对（socket->localAddress），同时覆盖回环与 LAN
-    const QHostAddress local = socket->localAddress();
-    if (local == QHostAddress(QHostAddress::AnyIPv4) || local == QHostAddress(QHostAddress::AnyIPv6))
-        return true;                          // 监听在 any 上的兜底：只信任回环 Host
-    return addr == local || addr == QHostAddress(QHostAddress::LocalHost)
-           || addr == QHostAddress(QHostAddress::LocalHostIPv6);
+    if (!addr.isNull()) {
+        if (addr.isLoopback() || isPrivateOrLocalV4(addr)) return true;
+        // IPv6 ULA（fc00::/7）与链路本地也算内网
+        const QString ip6 = addr.toString().toLower();
+        if (ip6.startsWith(QLatin1String("fc")) || ip6.startsWith(QLatin1String("fd"))
+            || ip6.startsWith(QLatin1String("fe80")))
+            return true;
+        // 其余（公网 IP）：必须与本连接实际到达的本机地址一致
+        const QHostAddress local = socket->localAddress();
+        if (local == QHostAddress(QHostAddress::AnyIPv4) || local == QHostAddress(QHostAddress::AnyIPv6))
+            return true;
+        return addr == local;
+    }
+    // 主机名（xxx.local / 机器名）打开控制台也要能用
+    const QString localName = QHostInfo::localHostName();
+    const QString bare = localName.section(QLatin1Char('.'), 0, 0);
+    if (!localName.isEmpty() && host.compare(localName, Qt::CaseInsensitive) == 0) return true;
+    if (!bare.isEmpty() && host.compare(bare, Qt::CaseInsensitive) == 0) return true;
+    return host.endsWith(QLatin1String(".local"), Qt::CaseInsensitive);
 }
 
 bool untrustedBrowserRequest(const QByteArray &request)
@@ -253,6 +281,15 @@ OpenApiServer::OpenApiServer(QObject *parent)
     m_pushTimer = new QTimer(this);
     m_pushTimer->setInterval(1000);
     connect(m_pushTimer, &QTimer::timeout, this, &OpenApiServer::pushSubscribe);
+    // Wi-Fi 晚连 / 切换网段后局域网 IP 会变：定时重算，变了就通知界面刷新显示的地址
+    m_addrTimer = new QTimer(this);
+    m_addrTimer->setInterval(5000);
+    connect(m_addrTimer, &QTimer::timeout, this, [this] {
+        const QString now = address();
+        if (now == m_lastAddr) return;
+        m_lastAddr = now;
+        emit stateChanged();
+    });
 }
 
 bool OpenApiServer::running() const { return m_server && m_server->isListening(); }
@@ -265,7 +302,7 @@ QString OpenApiServer::localAddress() const
 
 QString OpenApiServer::lanAddress() const
 {
-    if (!running() || m_localOnly) return QString();
+    if (!running()) return QString();
 
     // 只按枚举顺序取第一个可用地址会挑到虚拟网卡（VMware / Hyper-V / WSL / Docker
     // 的 192.168.x.1），那个地址局域网里别的设备根本连不上。这里按「像不像真实
@@ -305,7 +342,18 @@ QString OpenApiServer::lanAddress() const
             candidates.append({ ip, score });
         }
     }
-    if (candidates.isEmpty()) return QString();
+    if (candidates.isEmpty()) {
+        // 枚举不到网卡（Android 上 QNetworkInterface 受权限/ROM 限制时常见）：
+        // 用一次「不发包的 UDP connect」问内核出口地址 —— 纯本地路由查询，零流量。
+        QUdpSocket probe;
+        probe.connectToHost(QHostAddress(QStringLiteral("223.5.5.5")), 53);
+        if (probe.waitForConnected(200)) {
+            const QHostAddress a = probe.localAddress();
+            if (!a.isNull() && !a.isLoopback() && a.protocol() == QAbstractSocket::IPv4Protocol)
+                return QStringLiteral("http://%1:%2").arg(a.toString()).arg(m_port);
+        }
+        return QString();
+    }
     std::stable_sort(candidates.begin(), candidates.end(),
                      [](const Candidate &a, const Candidate &b) { return a.score > b.score; });
     return QStringLiteral("http://%1:%2").arg(candidates.first().ip).arg(m_port);
@@ -317,38 +365,33 @@ QString OpenApiServer::address() const
     return lan.isEmpty() ? localAddress() : lan;
 }
 
-void OpenApiServer::start(int port, bool localOnly)
+void OpenApiServer::start(int port)
 {
     if (port <= 0) port = 23330;
-    // 局域网监听 = 同网段任何设备都能访问，没有令牌就等于把播放控制/日志全部公开。
-    // 没设令牌时直接拒绝 LAN 模式（保持已有的本机实例不变），本机使用不受影响。
-    if (!localOnly && Settings::string(QStringLiteral("openApiToken")).trimmed().isEmpty()) {
-        emit toast(QStringLiteral("开放 API 局域网模式需先设置访问令牌，已取消启动"));
-        if (running() && !m_localOnly) stop();   // 令牌被清掉后不能留着旧的 LAN 监听
-        return;
-    }
-    if (running() && m_port == port && m_localOnly == localOnly) return;
+    if (running() && m_port == port) return;
     stop();
     m_port = port;
-    m_localOnly = localOnly;
-    const QHostAddress addr = localOnly ? QHostAddress::LocalHost : QHostAddress::Any;
-    if (!m_server->listen(addr, quint16(port))) {
+    // 固定 Any（0.0.0.0 / ::）：本机 127.0.0.1 与局域网 IP 同时可访问。
+    // 以前有「仅本机 / 局域网需令牌」两档，实际用起来就是手机、平板、车机互访全被卡住，
+    // 直接取消：这里是可信内网，令牌没有意义。
+    if (!m_server->listen(QHostAddress::Any, quint16(port))) {
         emit toast(QStringLiteral("开放 API 启动失败：") + m_server->errorString());
         return;
     }
     m_pushTimer->start();
+    m_lastAddr = address();
+    m_addrTimer->start();
     emit stateChanged();
     // 不再弹「已启动 + 无鉴权警告」：地址在设置页常驻显示，网页里也能看到，
     // 每次开关都弹一遍纯属噪音
     Logger::write(QStringLiteral("I"),
-                  QStringLiteral("开放 API 已启动：%1（%2）")
-                      .arg(address(), localOnly ? QStringLiteral("仅本机")
-                                                : QStringLiteral("局域网可访问")));
+                  QStringLiteral("开放 API 已启动：%1（局域网可访问）").arg(address()));
 }
 
 void OpenApiServer::stop()
 {
     if (m_pushTimer) m_pushTimer->stop();
+    if (m_addrTimer) m_addrTimer->stop();
     for (QTcpSocket *s : m_subscribers) { s->disconnectFromHost(); s->deleteLater(); }
     m_subscribers.clear();
     for (QTcpSocket *s : m_streams.keys()) abortStreamsForSocket(s);
@@ -473,11 +516,10 @@ void OpenApiServer::handleRequest(QTcpSocket *socket, const QByteArray &request)
         respond(socket, 200, QStringLiteral("text/plain"), "OK");
         return;
     }
-    // 访问令牌：设了 openApiToken，或当前跑在局域网模式时，非本机来源必须带正确
-    // token（X-Furui-Token 头或 ?token=），防止局域网任意设备无鉴权控制播放/读日志。
-    // 本机（127.0.0.1/::1）与同源网页控制台不受影响，保持既有本地工具/网页控制台行为。
+    // 访问令牌：只有用户自己显式设过 openApiToken 才校验（设置页已无此入口，
+    // 正常情况就是空 → 全部放行）。局域网互访不再有任何令牌门槛。
     const QString token = Settings::string(QStringLiteral("openApiToken"));
-    if (!token.isEmpty() || !m_localOnly) {
+    if (!token.isEmpty()) {
         // isLoopback() 同时覆盖 127.0.0.1 / ::1 / IPv4-mapped ::ffff:127.0.0.1，
         // 直接和 LocalHost 比较会在服务监听 :: 时漏判映射地址，误伤本机工具。
         const bool local = socket->peerAddress().isLoopback();
@@ -526,9 +568,16 @@ void OpenApiServer::handleRequest(QTcpSocket *socket, const QByteArray &request)
         int lines = query.queryItemValue(QStringLiteral("lines")).toInt();
         if (lines <= 0) lines = 400;
         lines = qBound(20, lines, 2000);
-        QByteArray body = Logger::instance()->recentText(lines).toUtf8();
+        // filter=UI 只留界面切换相关的那批行（几何/安全区/外壳/切页），
+        // 车机上复现完「切分屏后整页上移」，一条 URL 就能取走关键时间轴。
+        QString filter = query.queryItemValue(QStringLiteral("filter")).trimmed();
+        if (filter.size() > 40) filter = filter.left(40);
+        QByteArray body = Logger::instance()->recentText(lines, filter).toUtf8();
         if (body.isEmpty()) {
-            body = QStringLiteral("（暂无日志：在设置页打开「写入日志文件」可长期保留日志）").toUtf8();
+            body = filter.isEmpty()
+                ? QStringLiteral("（暂无日志：在设置页打开「写入日志文件」可长期保留日志）").toUtf8()
+                : QStringLiteral("（没有匹配 \"%1\" 的日志：换个 filter，或先复现一次）")
+                      .arg(filter).toUtf8();
         }
         // download=1 走附件下载：手机上直接把日志存成文件发出去更方便
         const bool download = query.queryItemValue(QStringLiteral("download")) == QLatin1String("1");
@@ -649,7 +698,8 @@ void OpenApiServer::handleRequest(QTcpSocket *socket, const QByteArray &request)
             QStringLiteral("/seek?time=<ms>"), QStringLiteral("/volume?value=<0-100>"),
             QStringLiteral("/search?keyword=<text>&source=<id>"),
             QStringLiteral("/queue"), QStringLiteral("/playlist"), QStringLiteral("/favorites"),
-            QStringLiteral("/play-index?index=<n>"), QStringLiteral("/logs?lines=<n>&download=1"),
+            QStringLiteral("/play-index?index=<n>"),
+            QStringLiteral("/logs?lines=<n>&filter=<关键字>&download=1"),
             QStringLiteral("/playlists"), QStringLiteral("/discovery"), QStringLiteral("/results"),
             QStringLiteral("/accounts"), QStringLiteral("/settings"), QStringLiteral("/lyrics"),
             QStringLiteral("/history"), QStringLiteral("/play-result?index=<n>"),

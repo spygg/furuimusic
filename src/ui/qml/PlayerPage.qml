@@ -97,6 +97,10 @@ Item {
     property real coverPop: 1
     function playEntrance() {
         coverPopAnim.restart()
+        // 进页面也量一次：车机「切分屏后工具条上移」多半是这一页的版式分支变了，
+        // 一行日志就能对比「横屏进入」与「分屏后进入」的实测距离
+        root.layoutLogTag = "进入播放页"
+        layoutLogTimer.restart()
     }
     NumberAnimation {
         id: coverPopAnim
@@ -146,6 +150,32 @@ Item {
             out["pl.compactCtrlGap"] = Math.round(root.height - (p.y + compactControlsLoader.height))
         }
         return out
+    }
+
+    // ---- 版式切换日志（[UI] 前缀）----
+    // 播放页的「控件行 → 页面底边」距离在横屏与分屏下必须相等。车机上再报
+    // 「工具条上移」，靠这一行就能分清是版式分支变了（wide/splitSingle/ultraTiny）、
+    // 窗口高度变了，还是底部安全区变了（C++ 另有一行 [UI] insets）。
+    property string layoutLogTag: "尺寸变化"
+    Timer {
+        id: layoutLogTimer
+        interval: 350
+        repeat: false
+        onTriggered: root.logLayout(root.layoutLogTag)
+    }
+    onWidthChanged: { root.layoutLogTag = "尺寸变化"; layoutLogTimer.restart() }
+    onHeightChanged: { root.layoutLogTag = "尺寸变化"; layoutLogTimer.restart() }
+    // 分屏标志本身会改 wide/splitSingle 的取值，窗口尺寸却可能没变 —— 必须单独触发一次
+    onInMultiWindowChanged: { root.layoutLogTag = "分屏变化"; layoutLogTimer.restart() }
+    function logLayout(tag) {
+        // StackLayout 里非当前页被隐藏，隐藏页量出来的几何全是假值，直接跳过
+        if (!root.visible || root.width <= 0 || root.height <= 0)
+            return
+        const m = root.diagMetrics()
+        const parts = []
+        for (const k in m)
+            parts.push(k.replace("pl.", "") + "=" + m[k])
+        console.info("[UI] 播放页 " + tag + " " + parts.join(" "))
     }
 
     // ================= 背景：封面模糊 + 主题纱 =================

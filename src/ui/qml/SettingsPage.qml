@@ -105,6 +105,27 @@ Item {
                 }
             }
 
+            // 车机/平板分屏时，部分 ROM 把底部 dock 当 systemBars 上报，整页被顶上
+            // 去且退出分屏也回不来。自动判定已按「多窗口 / 可用区」修了一版，但 OEM
+            // 行为差异太大，这里留一个手动开关：一开即取消底部安全区内缩、直接贴底。
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text { Layout.fillWidth: true; text: "忽略底部安全区"; color: cText; font.pixelSize: 13 }
+                Switch {
+                    checked: app.ignoreBottomInset
+                    onToggled: app.ignoreBottomInset = checked
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "车机/平板切换分屏后整页往上跳、底部空出一条时打开：界面直接贴窗口底边，不再让出系统 dock 那一截。正常设备保持关闭。"
+                color: cSub
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+
             // 歌词字号与外观：字号、译文缩放、行距、对齐、背景、进度线均由设置页持久化
             Text { Layout.fillWidth: true; text: "歌词字号"; color: cSub; font.pixelSize: 12 }
             ColumnLayout {

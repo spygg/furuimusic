@@ -52,6 +52,10 @@ if not defined QTV (
 )
 set "QT_ANDROID=%QTROOT%\%QTV%\android_arm64_v8a"
 set "QT_HOST=%QTROOT%\%QTV%\mingw_64"
+rem Qt6Dependencies.cmake hard-fails when the host kit lives under a different
+rem version dir than the target kit; pass it explicitly so configure is
+rem deterministic regardless of what a stale cache held before.
+set "QT_HOST_CMAKE=%QT_HOST%\lib\cmake"
 set "CMAKE_DIR=%QTROOT%\Tools\CMake_64\bin"
 set "NINJA_DIR=%QTROOT%\Tools\Ninja"
 
@@ -98,6 +102,7 @@ cmake -S "%SRC%" -B "%ROOT%\build\android_qt6_carcompat" -G Ninja ^
     -DFURUI_ANDROID_CAR_COMPAT=ON ^
     -DCMAKE_PREFIX_PATH="%QT_ANDROID%" ^
     -DQT_HOST_PATH="%QT_HOST%" ^
+    -DQT_HOST_PATH_CMAKE_DIR="%QT_HOST_CMAKE%" ^
     -DCMAKE_TOOLCHAIN_FILE="%ANDROID_NDK_ROOT%\build\cmake\android.toolchain.cmake" ^
     -DANDROID_ABI=arm64-v8a ^
     -DANDROID_PLATFORM=android-23 ^

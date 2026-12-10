@@ -383,6 +383,29 @@ int main(int argc, char *argv[])
         });
     }
 
+    // FURUI_START_PAGE=<n>：启动后 900ms 直接切到指定页（0 曲库 / 1 播放 / 2 账号 /
+    // 3 设置 / 4 MV）。与 FURUI_CAPTURE_PAGE 的区别是「先切、后等」，用来验证
+    // 切页之后才会发生的布局与日志（[UI] 播放页 / 移动壳切页）；
+    // 抓图钩子是在抓图同一帧才切页，等不到任何延时逻辑。
+    const QString startPage = qEnvironmentVariable("FURUI_START_PAGE");
+    if (!startPage.isEmpty()) {
+        const int wantIndex = startPage.toInt();
+        QTimer::singleShot(900, &engine, [&engine, wantIndex] {
+            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+            if (!window || !window->contentItem())
+                return;
+            std::function<void(QQuickItem *)> walk = [&walk, wantIndex](QQuickItem *it) {
+                // 窗口层（win）与外壳层各有一份 pageIndex，两层都要写才不会互相盖回
+                if (it->property("pageIndex").isValid())
+                    it->setProperty("pageIndex", wantIndex);
+                for (QQuickItem *c : it->childItems())
+                    walk(c);
+            };
+            for (QQuickItem *child : window->contentItem()->childItems())
+                walk(child);
+        });
+    }
+
     // 启动后延迟检查更新（多镜像拉 src/version.json），结果走全局 Toast；
     // 截图自检模式跳过，避免弹窗与网络等待干扰无人值守抓图
     if (qEnvironmentVariableIsEmpty("FURUI_CAPTURE")) {

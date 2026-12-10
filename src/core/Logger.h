@@ -30,8 +30,12 @@ public:
     // 当天日志文件的完整路径（未开启文件日志时仅用于展示）
     QString filePath() const;
 
-    // 最近 maxLines 行，给开放 API / 设置页「复制日志」用
-    QString recentText(int maxLines = 400);
+    // 最近 maxLines 行，给开放 API / 设置页「复制日志」用。
+    // filter 非空时只返回匹配的行：filter=UI 精确取带 "[UI]" 标记的行（窗口几何、
+    // 安全区、分屏迁移、切页、播放页版式），其余关键字按不区分大小写的子串匹配。
+    // 这样车机上复现完 http://<车机IP>:23330/logs?filter=UI 就能一次拿走时间轴，
+    // 不必在几千行里翻。
+    QString recentText(int maxLines = 400, const QString &filter = QString());
 
 private:
     explicit Logger(QObject *parent = nullptr);

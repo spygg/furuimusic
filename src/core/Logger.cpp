@@ -17,7 +17,10 @@
 namespace Furui {
 
 namespace {
-constexpr int kMaxRingLines = 400;
+// 环形缓冲容量。界面切换排查是「事后看时间轴」，400 行在布局日志 + 播放日志混排
+// 下往往只够一两分钟：车机上复现一次分屏 → 切横屏 → 再进设置页翻诊断，早就冲掉了。
+// 1500 行（约 300 KB 内存）够覆盖一次完整复现，且不落盘也能取到。
+constexpr int kMaxRingLines = 1500;
 // 只有一个日志文件 furui.log，上限 80 MB：超过就只保留最近的一段，
 // 不做 .1 / .2 多代滚存（用户要的是「最多占 80M」，不是「每代 80M」）
 constexpr qint64 kMaxFileBytes = 80LL * 1024 * 1024;
@@ -125,12 +128,27 @@ QString Logger::filePath() const
     return m_path.isEmpty() ? logPath() : m_path;
 }
 
-QString Logger::recentText(int maxLines)
+QString Logger::recentText(int maxLines, const QString &filter)
 {
     QMutexLocker lock(&m_mutex);
     if (m_ring.isEmpty()) return QString();
-    const int n = qBound(1, maxLines, int(m_ring.size()));
-    return m_ring.mid(m_ring.size() - n).join(QLatin1Char('\n'));
+    if (maxLines <= 0) maxLines = 400;
+    if (filter.isEmpty()) {
+        const int n = qBound(1, maxLines, int(m_ring.size()));
+        return m_ring.mid(m_ring.size() - n).join(QLatin1Char('\n'));
+    }
+    // 过滤时倒着扫、正向拼：得到的是「最近 maxLines 行匹配」，顺序仍是从旧到新。
+    // 「UI」这种两字母短词不能走子串匹配：诊断快照块里就有 ui.compact / ui.forceMobileShell
+    // 这一类键名，会把整块十几行一起带进来。所以 UI 只认精确标记 [UI]，其余按子串。
+    const bool uiMarker = filter.compare(QLatin1String("ui"), Qt::CaseInsensitive) == 0;
+    const QString needle = uiMarker ? QStringLiteral("[UI]") : filter;
+    const Qt::CaseSensitivity cs = uiMarker ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    QStringList picked;
+    for (int i = m_ring.size() - 1; i >= 0 && picked.size() < maxLines; --i) {
+        if (m_ring.at(i).contains(needle, cs))
+            picked.prepend(m_ring.at(i));
+    }
+    return picked.join(QLatin1Char('\n'));
 }
 
 void Logger::rollOver()

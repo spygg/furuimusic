@@ -21,11 +21,13 @@ class OpenApiServer : public QObject {
 public:
     static OpenApiServer *instance();
 
-    void start(int port = 23330, bool localOnly = false);
+    // 固定监听 0.0.0.0：本机与同一局域网内的手机/平板/电脑都能直接打开，
+    // 不再区分「仅本机」模式（没有令牌那套摆设，局域网里谁用都一样）。
+    void start(int port = 23330);
     void stop();
     bool running() const;
     // 给用户看的主地址：优先局域网 IP（手机/平板/车机上别的设备能直接打开），
-    // 仅本机访问或找不到局域网地址时回退 127.0.0.1
+    // 找不到局域网地址（比如没连 Wi-Fi）时回退 127.0.0.1
     QString address() const;
     QString localAddress() const;
     QString lanAddress() const;
@@ -69,11 +71,13 @@ private:
     struct CachedPlayable { Playable p; qint64 expiresAt = 0; };
     QHash<QString, CachedPlayable> m_streamCache;
     QTimer *m_pushTimer = nullptr;
+    // 局域网地址轮询：Wi-Fi 晚连/换网段后自动刷新界面显示的地址
+    QTimer *m_addrTimer = nullptr;
+    QString m_lastAddr;
     QSet<QTcpSocket *> m_subscribers;
     QHash<QTcpSocket *, QByteArray> m_buffers;
     QHash<QTcpSocket *, QByteArray> m_origins;
     int m_port = 23330;
-    bool m_localOnly = false;
 };
 
 } // namespace Furui

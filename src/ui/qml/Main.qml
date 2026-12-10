@@ -171,7 +171,22 @@ ApplicationWindow {
     // 反向同步时压制回写，避免 win <-> shell.item 互相触发形成循环
     property bool shellSyncing: false
 
-    onCompactChanged: applyQueuedFormFactor()
+    onCompactChanged: {
+        win.uiLog("外壳形态 compact=" + (compact ? 1 : 0)
+                  + " forceMobile=" + (forceMobileShell ? 1 : 0))
+        applyQueuedFormFactor()
+    }
+    // 外壳真的换了（Loader 会销毁重建整棵页面树）：这时日志里的 swap 序号与
+    // 新外壳边距才是判断「重建后位置不对」的依据
+    onShellSourceChanged: win.uiLog("外壳切换 -> " + shellSource
+                                    + " swaps=" + shell.swaps)
+    // 分屏状态迁移：系统可能不改窗口矩形，只改这个标志，几何日志抓不到，
+    // 所以这里单独记一行，并立刻重算一次安全区（车机切分屏后系统栏上报值会变）
+    onInMultiWindowChanged: {
+        win.uiLog("多窗口标志 " + (inMultiWindow ? "进入分屏" : "退出分屏"))
+        platform.refreshInsets(win)
+        win.diagSoon("分屏切换")
+    }
 
     // 尺寸变化先去抖，稳定后再定形态：拖动分屏滑杆过程中不做重建
     Timer {
@@ -291,7 +306,7 @@ ApplicationWindow {
                                   ? 2   // 横屏：状态栏已由 contentItem 让出，只留呼吸
                                   : Math.max(0, platform.insetTop - (cutoutPhone ? 8 : 4)))
                                  + (carNoTopInset ? 48 : 0)
-        anchors.bottomMargin: platform.insetBottom
+        anchors.bottomMargin: app.ignoreBottomInset ? 0 : platform.insetBottom
     source: win.shellSource
 
     // Qt 只把按键派发给 activeFocusItem，焦点为空时事件直接被丢弃（不是发给 contentItem），
@@ -375,6 +390,29 @@ ApplicationWindow {
         function onInsetsChanged() { win.diagSoon("安全区变化") }
     }
 
+    // ── 界面切换日志（[UI] 前缀）────────────────────────────────────────
+    // 车机上调试很不方便：出问题后既不能 adb，也未必能当场复现。所以「切分屏、
+    // 切横竖屏、切页、换外壳」这四件事全部打一行 [UI]，内容固定为「窗口 + 外壳边距 +
+    // 安全区 + 多窗口标志」，事后 http://<车机IP>:23330/logs?filter=UI 一条 URL 取走，
+    // 或设置页「诊断报告」复制/分享。字段刻意保持同一顺序，方便两行之间肉眼 diff。
+    function pageName(i) {
+        return ["曲库", "播放", "账号", "设置", "MV"][i] || ("#" + i)
+    }
+    function uiState() {
+        return "win=" + Math.round(width) + "x" + Math.round(height)
+                + " shell=" + shellSource.replace(".qml", "")
+                + " tm=" + Math.round(shell.anchors.topMargin)
+                + " bm=" + Math.round(shell.anchors.bottomMargin)
+                + " inset=" + [platform.insetLeft, platform.insetTop,
+                               platform.insetRight, platform.insetBottom].join("/")
+                + " multi=" + (inMultiWindow ? 1 : 0)
+                + " compact=" + (compact ? 1 : 0)
+                + " page=" + pageName(pageIndex)
+    }
+    function uiLog(tag) {
+        console.info("[UI] " + tag + " " + uiState())
+    }
+
     // ── 现场诊断 ──────────────────────────────────────────────────────────
     // 车机 / 一体机没有 adb：把「窗口 + 系统安全区 + 外壳选择 + 页面几何」打成
     // 键值快照写进日志（diag 单例负责落盘与历史缓冲），设置页可一键复制 / 分享。
@@ -396,8 +434,15 @@ ApplicationWindow {
     function diagSnapshot(tag) {
         if (typeof diag === "undefined")
             return
+        // 一行摘要先落：[UI] 前缀的行构成时间轴，下面的多行块才是细节。
+        // 分屏后「整页上移」只可能是两件事之一 —— 窗口没恢复（win= 变小/avail 变了），
+        // 或底部边距多补（bm= / inset 第四位变大），两个数在同一行里对比即可。
+        win.uiLog("快照 " + tag)
         const s = shell
         const m = {
+            // 安全区现场快照排最前：分屏/旋转后「整页上移」时，这一行就能看出是
+            // 边距多补、还是窗口本身没恢复（设置页对话框视野有限，关键项必须靠前）。
+            "pf.geom": platform.insetsDiag,
             "page.index": pageIndex,
             "win.w": Math.round(width),
             "win.h": Math.round(height),
@@ -502,7 +547,10 @@ ApplicationWindow {
         win.diagSoon("可见性变化")
     }
     onScreenChanged: { formFactorTimer.restart(); win.diagSoon("换屏") }
-    onPageIndexChanged: win.diagSoon("切页 " + win.pageIndex)
+    onPageIndexChanged: {
+        win.uiLog("切页 -> " + win.pageName(win.pageIndex))
+        win.diagSoon("切页 " + win.pageIndex)
+    }
 
     Component.onCompleted: {
         // Qt6 才有自动 safeArea padding，先接管掉（Qt5 内部直接返回）
@@ -747,6 +795,13 @@ ApplicationWindow {
                        ok ? "success" : "error")
         }
         function onDownloadFinished(path) { toast.show("下载完成：" + path, "success") }
+        // 兜底开关：车机分屏后底部多出空白时用户会来关这个开关。
+        // 关/开都必须留痕（含当时的安全区），否则这次尝试在日志里查不到任何证据。
+        function onIgnoreBottomInsetChanged() {
+            win.uiLog("忽略底部安全区=" + (app.ignoreBottomInset ? 1 : 0))
+            platform.refreshInsets(win)
+            win.diagSoon("忽略安全区开关")
+        }
     }
 
     // 在线更新：启动自动检查与下载失败用全局 Toast；有新版本时引导到「设置」页，

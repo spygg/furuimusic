@@ -44,6 +44,19 @@
 
 namespace Furui {
 
+// 开放 API 的默认值：Android 默认开。
+// 车机上出问题既接不了 adb、也未必能当场复现，http://<车机IP>:23330/logs?filter=UI
+// 是唯一能「出问题后立刻把现场日志取走」的路子；桌面默认关（不主动占端口）。
+// 用户已明确表示局域网访问不需要安全限制，因此控制端点同样走这套默认值。
+static bool openApiDefault()
+{
+#ifdef Q_OS_ANDROID
+    return true;
+#else
+    return false;
+#endif
+}
+
 // 找到某音源已登录账号的 Cookie（写回收藏需要）
 static QString cookieForSource(const QString &sourceId, QString *userId = nullptr)
 {
@@ -548,10 +561,9 @@ AppController::AppController(QObject *parent)
 #endif
     Logger::instance()->setFileEnabled(
         Settings::boolean(QStringLiteral("logToFile"), logToFileDefault));
-    if (Settings::boolean(QStringLiteral("openApi"), false))
-        // 默认仅本机；显式设置 openApiLocalOnly=false 且有令牌时才允许局域网访问
-        api->start(Settings::integer(QStringLiteral("openApiPort"), 23330),
-                   Settings::boolean(QStringLiteral("openApiLocalOnly"), true));
+    if (Settings::boolean(QStringLiteral("openApi"), openApiDefault()))
+        // 固定监听 0.0.0.0：本机与同网段设备都能访问
+        api->start(Settings::integer(QStringLiteral("openApiPort"), 23330));
 
     Library::instance();
     SourceConfig::instance();
@@ -866,6 +878,14 @@ bool AppController::vipSubstituteEnabled() const { return true; }
 bool AppController::autoToggleSource() const { return true; }
 bool AppController::sourceRaceEnabled() const
 { return Settings::boolean(QStringLiteral("sourceRace"), true); }
+// 车机/平板分屏后底部安全区被 ROM 误报（把车机 dock 当 systemBars 上报），
+// 整页会被顶上去且退出分屏也回不来。数码侧已按多窗口/可用区修了一版，
+// 但 OEM 行为差异太大，留一个手动开关让用户一键回到贴底布局。
+bool AppController::ignoreBottomInset() const
+{ return Settings::boolean(QStringLiteral("ignoreBottomInset"), false); }
+void AppController::setIgnoreBottomInset(bool on)
+{ setSetting(QStringLiteral("ignoreBottomInset"), on); }
+
 QString AppController::sourceFirstOrder() const
 { return Settings::sourceFirstOrder(); }
 bool AppController::qishuiRoam() const
@@ -2767,10 +2787,9 @@ void AppController::setSetting(const QString &key, const QVariant &value)
     else if (key == QLatin1String("logToFile")) Logger::instance()->setFileEnabled(value.toBool());
     else if (key == QLatin1String("openApi") || key == QLatin1String("openApiPort")) {
         OpenApiServer *api = OpenApiServer::instance();
-        // 默认仅本机；显式设置 openApiLocalOnly=false 且有令牌时才允许局域网访问
-        if (Settings::boolean(QStringLiteral("openApi"), false))
-            api->start(Settings::integer(QStringLiteral("openApiPort"), 23330),
-                       Settings::boolean(QStringLiteral("openApiLocalOnly"), true));
+        // 固定监听 0.0.0.0：本机与同网段设备都能访问
+        if (Settings::boolean(QStringLiteral("openApi"), openApiDefault()))
+            api->start(Settings::integer(QStringLiteral("openApiPort"), 23330));
         else api->stop();
     }
     // 取链策略/音质变了：已缓存的直链与歌词不再可信，全部作废

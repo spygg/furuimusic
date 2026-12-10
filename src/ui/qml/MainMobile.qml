@@ -110,6 +110,16 @@ Item {
     // 横屏手机（高度 < 420dp）内容区只有 300dp 上下，底部两栏必须进一步收薄
     readonly property bool shortViewport: root.height < 420
 
+    // 分屏标志由窗口层注入：它一变布局形态就变（侧栏↔底部标签栏），
+    // 车机上「切分屏后所有页面一起上移」正是围绕这个标志发生的，必须留现场。
+    onInMultiWindowChanged: {
+        console.info("[UI] 移动壳多窗口 " + (inMultiWindow ? "进入分屏" : "退出分屏")
+                     + " sideNav=" + (root.sideNav ? 1 : 0)
+                     + " stack=" + Math.round(pageStack.x) + "," + Math.round(pageStack.y)
+                     + " " + Math.round(pageStack.width) + "x" + Math.round(pageStack.height)
+                     + " win=" + Math.round(root.width) + "x" + Math.round(root.height))
+    }
+
     // 现场诊断：移动壳的真实几何（页面区起点、底部两栏占位），由 Main.qml 收集
     function diagMetrics() {
         const stack = pageStack.mapToItem(root, 0, 0)
@@ -161,6 +171,16 @@ Item {
         // index 4 是外壳级 MV 覆盖层，不属于页面栈；钳到 0..3 避免越界
         currentIndex: Math.min(root.pageIndex, 3)
         onCurrentIndexChanged: {
+            // 切页留痕：车机上「切到某页后整块上移 / 底部被标签栏盖住」这类反馈，
+            // 只有把页面区实际起点与底部两栏占位一起记下来才定位得了。
+            // [UI] 前缀便于 /logs?filter=UI 直接筛出时间轴。
+            console.info("[UI] 移动壳切页(即时) -> " + (root.tabLabels[currentIndex] || currentIndex)
+                         + " stack=" + Math.round(pageStack.x) + "," + Math.round(pageStack.y)
+                         + " " + Math.round(pageStack.width) + "x" + Math.round(pageStack.height)
+                         + " sideNav=" + (root.sideNav ? 1 : 0)
+                         + " miniBar=" + Math.round(miniBar.visible ? miniBar.height : 0)
+                         + " tabBar=" + Math.round(tabBar.visible ? tabBar.height : 0)
+                         + " win=" + Math.round(root.width) + "x" + Math.round(root.height))
             // 切页必须主动收键盘：TextField 的焦点会活过页面切换（QML 不会因为
             // 父页被 StackLayout 藏起来就失焦），不处理的话软键盘会一直盖在新页面上
             Qt.inputMethod.hide()

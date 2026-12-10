@@ -202,6 +202,15 @@ QString Diagnostics::report(int logLines) const
         text += QLatin1Char('\n');
     }
     const int n = logLines > 0 ? logLines : 200;
+    // 界面切换/安全区专段排在全量日志之前：这一段是所有带 [UI] 前缀的行
+    // （窗口几何、安全区、分屏迁移、切页、播放页版式），车机「整页上移」类问题
+    // 只需要这十几行，用户复制/分享时也不必在海量播放日志里找。
+    const QString uiTrace = Logger::instance()->recentText(200, QStringLiteral("UI"));
+    if (!uiTrace.isEmpty()) {
+        text += QStringLiteral("\n===== 界面切换 / 安全区（[UI]）=====\n");
+        text += uiTrace;
+        text += QLatin1Char('\n');
+    }
     const QString tail = Logger::instance()->recentText(n);
     if (!tail.isEmpty()) {
         text += QStringLiteral("\n===== 最近 %1 行日志 =====\n").arg(n);
