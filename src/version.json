@@ -1,7 +1,11 @@
 {
-  "version": "1.4.68",
-  "desc": "修复\n- 车机/平板切分屏时播放页工具栏整体上移：底部留白原先按宽度分档（宽屏 14dp、单栏 18dp），而分屏只改宽度不改高度，两套版式切换时控件位置跟着跳；现底部留白只按高度取值，横屏与分屏共用同一数值\n- 宽屏播放页的进度条与播放控件改为固定在左列底边，不再随居中封面列上下浮动；切换分屏前后控件落在同一条线上，横屏一侧位置保持不变\n- 进度行槽位 34→36（滑条 18 + 间距 2 + 时间 16），时间行不再被压出槽位；单栏控件槽改取按钮实际高度，按钮下方不再多垫 2dp\n\n优化\n- 设置页诊断快照新增播放页布局度量（控件行底边到页面底边的实际像素、宽屏/单栏/多窗口判定），这类差几 dp 的布局问题可直接读数定位\n\n构建\n- Android 构建脚本显式传入与 QT_HOST_PATH 同源的 QT_HOST_PATH_CMAKE_DIR，修复宿主 Qt 版本混用时 configure 直接失败",
+  "version": "1.4.69",
+  "desc": "新增\n- 界面切换调试日志：所有与布局相关的行统一带 [UI] 标记（窗口几何、安全区、分屏状态迁移、外壳切换、切页、播放页版式实测值），车机出问题时不必再拍照猜，直接看日志时间轴\n- 开放 API 改为局域网可访问：监听 0.0.0.0，同网段电脑手机浏览器直接访问 http://<设备IP>:23330 即可控制播放与取日志；Android 端默认开启\n- /logs 接口支持 filter 过滤（如 filter=UI 只取界面日志）与 lines 行数，日志环形缓冲 400→1500 行，够覆盖一次完整的「横屏→分屏→横屏」复现\n- 设置页新增「忽略底部安全区」兜底开关：个别车机 ROM 上报的分屏安全区不可信时，打开即按无安全区布局\n\n修复\n- 车机/平板切换分屏后所有页面整体上移，且切回横屏也不恢复：底部边距原先按「系统上报的底部 inset」补，分屏时 ROM 仍按全屏 dock 高度上报、退出分屏又保留旧值，导致整窗被多顶一截。现在改为按窗口表面真实底边与屏幕的溢出量计算，多窗口下只补真正被挡住的像素，并且在可用区已恢复全屏时一律清零\n- 开放 API 控制端点在多网卡/局域网访问时被误判跨域而返回 403：改为只拦截公网 Host，内网地址与机器名一律放行",
   "history": [
+    {
+      "version": "1.4.68",
+      "desc": "修复\n- 车机/平板切分屏时播放页工具栏整体上移：底部留白原先按宽度分档（宽屏 14dp、单栏 18dp），而分屏只改宽度不改高度，两套版式切换时控件位置跟着跳；现底部留白只按高度取值，横屏与分屏共用同一数值\n- 宽屏播放页的进度条与播放控件改为固定在左列底边，不再随居中封面列上下浮动；切换分屏前后控件落在同一条线上，横屏一侧位置保持不变\n- 进度行槽位 34→36（滑条 18 + 间距 2 + 时间 16），时间行不再被压出槽位；单栏控件槽改取按钮实际高度，按钮下方不再多垫 2dp\n\n优化\n- 设置页诊断快照新增播放页布局度量（控件行底边到页面底边的实际像素、宽屏/单栏/多窗口判定），这类差几 dp 的布局问题可直接读数定位\n\n构建\n- Android 构建脚本显式传入与 QT_HOST_PATH 同源的 QT_HOST_PATH_CMAKE_DIR，修复宿主 Qt 版本混用时 configure 直接失败"
+    },
     {
       "version": "1.4.67",
       "desc": "新增\n- 汽水音乐一律自动漫游下一首：不管当前播放模式（顺序/列表循环/随机），汽水歌播完就按这首取相似歌续播，与汽水官方 App 行为一致\n- 此前汽水漫游只在队列末尾触发，而官方歌单往往只有几首，随机/列表循环按队列取歌永远到不了队尾，只能在几首歌里原地打转；现在这条路彻底打通\n- 单曲循环不受影响（原地重播语义保留）；非汽水来源的播放行为不变"
@@ -276,12 +280,12 @@
     }
   ],
   "downloads": {
-    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-windows-x64.zip",
-    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-linux-x86_64.AppImage",
-    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-macos-x86_64.zip",
-    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-android-arm64-v8a.apk",
-    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-android-arm64-v8a-signed.apk",
-    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-carcompat-netease-arm64-v8a.apk",
-    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.68/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
+    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.69/FuruiMusic-windows-x64.zip",
+    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.69/FuruiMusic-linux-x86_64.AppImage",
+    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.69/FuruiMusic-macos-x86_64.zip",
+    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.69/FuruiMusic-android-arm64-v8a.apk",
+    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.69/FuruiMusic-android-arm64-v8a-signed.apk",
+    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.69/FuruiMusic-carcompat-netease-arm64-v8a.apk",
+    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.69/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
   }
 }
