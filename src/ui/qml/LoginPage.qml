@@ -91,8 +91,14 @@ Item {
     }
     readonly property string qrPhase: {
         if (!root.qrMine) return "idle"
-        const phase = root.qrPhaseOf(app.qrStatus || "")
+        const status = app.qrStatus || ""
+        const phase = root.qrPhaseOf(status)
         if (phase.length > 0) return phase
+        // 出码请求已受理但轮询还没启动：qrActive 其实是 m_polling（出码成功
+        // 开轮询才置位），光看它整个取码期间都停在 idle。beginQrSession 会把
+        // 状态写成「准备中」，认这个标记让占位文案立刻切成「正在生成…」，
+        // 而不是等二维码刷出来才隐藏「点击获取二维码」。
+        if (/准备中|获取中/.test(status) && app.qrImagePath.length === 0) return "loading"
         if (app.qrActive && app.qrImagePath.length === 0) return "loading"
         if (app.qrActive) return "waiting"
         return "idle"
