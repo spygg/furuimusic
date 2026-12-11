@@ -1,7 +1,11 @@
 {
-  "version": "1.4.70",
-  "desc": "新增\n- 意见反馈：设置页新增入口，可填正文、添加截图（至多 4 张）、可选附带最近日志（默认勾选），调起系统邮件客户端发送到开发者邮箱\n- 支持开发者：设置页新增入口，展示微信/支付宝收款码，软件免费且无广告，欢迎请作者喝杯咖啡\n\n改进\n- 曲库 Tab 重排：「发现榜单」在我的歌单为空时排第一位（初始页也落在榜单），非空排第二位；下线独立「收藏」页（收藏的歌单本就在「我的歌单」里）\n- 随机播放下「上一首」按真实播放路径回退：连按一路往回走，不再是随机碰到的邻居；列表循环等模式不受影响\n- 账号页二维码：点击获取后占位文案立即切「正在生成…」，不再等码刷出来；获取失败会显示具体原因\n- 下线设置页「诊断日志」区块（复制报告/分享/再抓一次），无 UI 的 FURUI_CAPTURE 抓图钩子保留",
+  "version": "1.4.71",
+  "desc": "新增\n- 下一首预缓存：上一首播稳后把下一首整首下到本地，切歌直接本地起播，不再等取链、也不怕直链过期\n- 平台只给试听片段时自动换整首：腾讯曲目先用 vkeys 免费直链换 M800/M500 整首，拿不到再换源\n\n改进\n- 播放到结尾不再提前 2~3 秒切歌：尾部给 3 秒缓冲，等最后一段音频真正播完（原先每首都少听约 2 秒尾巴）",
   "history": [
+    {
+      "version": "1.4.70",
+      "desc": "新增\n- 意见反馈：设置页新增入口，可填正文、添加截图（至多 4 张）、可选附带最近日志（默认勾选），调起系统邮件客户端发送到开发者邮箱\n- 支持开发者：设置页新增入口，展示微信/支付宝收款码，软件免费且无广告，欢迎请作者喝杯咖啡\n\n改进\n- 曲库 Tab 重排：「发现榜单」在我的歌单为空时排第一位（初始页也落在榜单），非空排第二位；下线独立「收藏」页（收藏的歌单本就在「我的歌单」里）\n- 随机播放下「上一首」按真实播放路径回退：连按一路往回走，不再是随机碰到的邻居；列表循环等模式不受影响\n- 账号页二维码：点击获取后占位文案立即切「正在生成…」，不再等码刷出来；获取失败会显示具体原因\n- 下线设置页「诊断日志」区块（复制报告/分享/再抓一次），无 UI 的 FURUI_CAPTURE 抓图钩子保留"
+    },
     {
       "version": "1.4.69",
       "desc": "新增\n- 界面切换调试日志：所有与布局相关的行统一带 [UI] 标记（窗口几何、安全区、分屏状态迁移、外壳切换、切页、播放页版式实测值），车机出问题时不必再拍照猜，直接看日志时间轴\n- 开放 API 改为局域网可访问：监听 0.0.0.0，同网段电脑手机浏览器直接访问 http://<设备IP>:23330 即可控制播放与取日志；Android 端默认开启\n- /logs 接口支持 filter 过滤（如 filter=UI 只取界面日志）与 lines 行数，日志环形缓冲 400→1500 行，够覆盖一次完整的「横屏→分屏→横屏」复现\n- 设置页新增「忽略底部安全区」兜底开关：个别车机 ROM 上报的分屏安全区不可信时，打开即按无安全区布局\n\n修复\n- 车机/平板切换分屏后所有页面整体上移，且切回横屏也不恢复：底部边距原先按「系统上报的底部 inset」补，分屏时 ROM 仍按全屏 dock 高度上报、退出分屏又保留旧值，导致整窗被多顶一截。现在改为按窗口表面真实底边与屏幕的溢出量计算，多窗口下只补真正被挡住的像素，并且在可用区已恢复全屏时一律清零\n- 开放 API 控制端点在多网卡/局域网访问时被误判跨域而返回 403：改为只拦截公网 Host，内网地址与机器名一律放行"
@@ -284,12 +288,12 @@
     }
   ],
   "downloads": {
-    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.70/FuruiMusic-windows-x64.zip",
-    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.70/FuruiMusic-linux-x86_64.AppImage",
-    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.70/FuruiMusic-macos-x86_64.zip",
-    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.70/FuruiMusic-android-arm64-v8a.apk",
-    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.70/FuruiMusic-android-arm64-v8a-signed.apk",
-    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.70/FuruiMusic-carcompat-netease-arm64-v8a.apk",
-    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.70/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
+    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.71/FuruiMusic-windows-x64.zip",
+    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.71/FuruiMusic-linux-x86_64.AppImage",
+    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.71/FuruiMusic-macos-x86_64.zip",
+    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.71/FuruiMusic-android-arm64-v8a.apk",
+    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.71/FuruiMusic-android-arm64-v8a-signed.apk",
+    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.71/FuruiMusic-carcompat-netease-arm64-v8a.apk",
+    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.71/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
   }
 }
