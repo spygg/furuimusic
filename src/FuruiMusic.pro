@@ -134,7 +134,7 @@ CONFIG(legacy_widgets) {
         HEADERS += ui/TrayController.h
         SOURCES += ui/TrayController.cpp
     }
-    RESOURCES += ui/qml.qrc ui/icons/icons.qrc
+    RESOURCES += ui/qml.qrc ui/icons/icons.qrc supportme/supportme.qrc
 
     # Qt5 自编译 FFmpeg 播放后端：src/scripts/build_ffmpeg_desktop.bat 产出
     # build_output/ffmpeg-qt5。检测到静态库就启用 C++ 自解码播放器，

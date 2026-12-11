@@ -538,6 +538,24 @@ int main(int argc, char *argv[])
                     QTimer::singleShot(1200, &engine, tryOpenDiscovery);
                     QTimer::singleShot(2600, &engine, tryOpenDiscovery);
                 }
+                // FURUI_CAPTURE_SUPPORT=1：打开设置页「支持开发者」收款码弹层，
+                // 配合 FURUI_CAPTURE_PAGE=3 使用（弹层挂在设置页里，页面没切过去
+                // 就算 show=true 也截不到）。opacity 有 150ms 动画，抓图钩子统一
+                // 在 1200ms 一拍里完成切换与打开，动画早已结束。
+                if (qEnvironmentVariableIntValue("FURUI_CAPTURE_SUPPORT") > 0
+                    && window->contentItem()) {
+                    std::function<bool(QQuickItem *)> seekSupport = [&seekSupport](QQuickItem *it) -> bool {
+                        if (it->objectName() == QLatin1String("supportOverlay")) {
+                            it->setProperty("show", true);
+                            return true;
+                        }
+                        for (QQuickItem *c : it->childItems())
+                            if (seekSupport(c)) return true;
+                        return false;
+                    };
+                    for (QQuickItem *child : window->contentItem()->childItems())
+                        if (seekSupport(child)) break;
+                }
                 // FURUI_CAPTURE_HISTORY=1：截「历史搜索」下拉。
                 // 窗口激活会抢走焦点，直接调 QML 探针展开面板，不依赖 TextField 焦点
                 if (qEnvironmentVariableIntValue("FURUI_CAPTURE_HISTORY") > 0

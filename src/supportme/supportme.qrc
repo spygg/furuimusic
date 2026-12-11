@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/support">
+        <file alias="wechatpay.jpg">wechatpay.jpg</file>
+        <file alias="aipay.jpg">aipay.jpg</file>
+    </qresource>
+</RCC>

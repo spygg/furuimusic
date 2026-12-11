@@ -994,6 +994,35 @@ Item {
             // 默认值见 AppController::qishuiRoam / PlayerController::advance。
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: cLine }
 
+            // 支持开发者：点开弹层看收款码。本软件免费无广告，开发全靠热情，
+            // 这个入口是唯一「变现」途径，放在检查更新上面显眼但不打扰的位置。
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "支持开发者"; color: cText; font.pixelSize: theme.fontMd }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "软件免费且无广告，请作者喝杯咖啡，鼓励持续更新"
+                        color: cSub
+                        font.pixelSize: theme.fontSm
+                        wrapMode: Text.Wrap
+                    }
+                }
+                Button {
+                    id: supportBtn
+                    text: "支持一下"
+                    Layout.preferredHeight: theme.touchMin
+                    background: Rectangle { radius: 6; color: cPrimarySoft; border.color: cLine }
+                    contentItem: Text { text: supportBtn.text; color: cPrimary; font.pixelSize: theme.fontSm; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    onClicked: supportOverlay.show = true
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: cLine }
+
             // 在线检测更新：检查 -> 弹层展示更新说明 -> 同意后应用内直接下载 -> 安装
             RowLayout {
                 Layout.fillWidth: true
@@ -1044,6 +1073,115 @@ Item {
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
+            }
+        }
+    }
+
+    // 支持开发者弹层：微信 / 支付宝收款码并排展示，点空白处或「下次再说」关闭
+    Rectangle {
+        id: supportOverlay
+        objectName: "supportOverlay"
+        anchors.fill: parent
+        z: 20
+        color: "#88000000"
+        visible: opacity > 0
+        opacity: show ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 150 } }
+        property bool show: false
+        MouseArea { anchors.fill: parent; onClicked: supportOverlay.show = false }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 32, 520)
+            height: Math.min(parent.height - 40, 640)
+            radius: theme.radiusLg
+            color: cCard
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 20
+                spacing: 12
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "请作者喝杯咖啡 ☕"
+                    color: cText
+                    font.pixelSize: 18
+                    font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "本软件完全免费、无广告。如果它帮到了你，\n欢迎请作者喝杯咖啡——你的支持是持续更新的动力。"
+                    color: cSub
+                    font.pixelSize: theme.fontSm
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignHCenter
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 16
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 6
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            radius: 8
+                            color: "#ffffff"
+                            clip: true
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: 6
+                                source: "qrc:/support/wechatpay.jpg"
+                                fillMode: Image.PreserveAspectFit
+                                // 收款码本身带彩色 logo，插值过高会把码糊掉
+                                mipmap: false
+                                smooth: true
+                                asynchronous: true
+                            }
+                        }
+                        Text { Layout.fillWidth: true; text: "微信支付"; color: cText; font.pixelSize: theme.fontSm; horizontalAlignment: Text.AlignHCenter }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 6
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            radius: 8
+                            color: "#ffffff"
+                            clip: true
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: 6
+                                source: "qrc:/support/aipay.jpg"
+                                fillMode: Image.PreserveAspectFit
+                                mipmap: false
+                                smooth: true
+                                asynchronous: true
+                            }
+                        }
+                        Text { Layout.fillWidth: true; text: "支付宝"; color: cText; font.pixelSize: theme.fontSm; horizontalAlignment: Text.AlignHCenter }
+                    }
+                }
+
+                Button {
+                    id: supportLaterBtn
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "下次再说"
+                    Layout.preferredHeight: theme.touchMin
+                    Layout.preferredWidth: Math.min(parent.width * 0.5, 220)
+                    background: Rectangle { radius: 6; color: cLine }
+                    contentItem: Text { text: supportLaterBtn.text; color: cText; font.pixelSize: theme.fontSm; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    onClicked: supportOverlay.show = false
+                }
             }
         }
     }

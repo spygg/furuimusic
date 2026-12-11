@@ -168,6 +168,7 @@ set(UI_FILES
     ui/GlyphImageProvider.h ui/GlyphImageProvider.cpp
     ui/qml.qrc
     ui/icons/icons.qrc
+    supportme/supportme.qrc
     ui/qml/Main.qml
     ui/qml/MainDesktop.qml
     ui/qml/TitleBar.qml
