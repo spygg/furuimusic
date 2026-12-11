@@ -582,72 +582,9 @@ Item {
                 wrapMode: Text.Wrap
             }
 
-            // ---- 诊断日志（车机排障专用）----
-            // 车机没有 adb，用户遇到布局/安全区/播放异常时，只能把现场带回来。
-            // 这里只留标题 + 三个动作入口（复制 / 分享 / 再抓一次），不再写一段
-            // 「报告含：…」的说明——用户要的是按钮，不是读说明书。
-            // 原始快照与日志尾部不再摊在页面上：只有打开「写入日志文件」才出现，
-            // 且默认折叠（与上面的在线音源分组同一套展开交互）。
-            Text {
-                Layout.fillWidth: true
-                Layout.topMargin: 4
-                text: "诊断日志（车机 / 平板排障）"
-                color: cText
-                font.pixelSize: 13
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                Rectangle {
-                    Layout.preferredHeight: theme.touchMin
-                    Layout.preferredWidth: 96
-                    radius: 6
-                    color: cPrimarySoft
-                    Text { anchors.centerIn: parent; text: "复制报告"; color: cPrimary; font.pixelSize: theme.fontSm }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: {
-                            if (typeof diag === "undefined") return
-                            diag.copy()
-                            app.notify("诊断报告已复制，粘贴到微信发过来即可", "success")
-                        }
-                    }
-                }
-                Rectangle {
-                    Layout.preferredHeight: theme.touchMin
-                    Layout.preferredWidth: 96
-                    radius: 6
-                    color: cPrimarySoft
-                    Text { anchors.centerIn: parent; text: "分享…"; color: cPrimary; font.pixelSize: theme.fontSm }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: {
-                            if (typeof diag === "undefined") return
-                            app.notify(diag.share(), "info")
-                        }
-                    }
-                }
-                Rectangle {
-                    Layout.preferredHeight: theme.touchMin
-                    Layout.preferredWidth: 96
-                    radius: 6
-                    color: cLine
-                    Text { anchors.centerIn: parent; text: "再抓一次"; color: cText; font.pixelSize: theme.fontSm }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: {
-                            if (typeof diag === "undefined") return
-                            // 从窗口层抓：当前尺寸、安全区、外壳选择全在 Main.qml
-                            const w = root.Window.window
-                            if (w && w.diagSnapshot) {
-                                w.diagSnapshot("设置页手动")
-                                app.notify("已记录当前布局快照", "success")
-                            }
-                        }
-                    }
-                }
-                Item { Layout.fillWidth: true }
-            }
+            // 诊断区块（车机/平板排障：复制报告 / 分享 / 再抓一次）已按需求下线；
+            // Main.qml 的 diagSnapshot 采集与 diag.copy/share 接口保留，布局钩子仍可
+            // 通过 FURUI_CAPTURE 系列环境变量在无 UI 的情况下拿到现场数据。
 
             // 日志尾部折叠条：没开「写入日志文件」就整块不出现——关了日志压根没有
             // 内容可看，平白占半屏只会把下面的设置项挤走。
