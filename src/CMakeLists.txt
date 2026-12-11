@@ -131,6 +131,7 @@ set(CORE_FILES
     core/SourceConfig.h core/SourceConfig.cpp
     core/Library.h core/Library.cpp
     core/OfflineCache.h core/OfflineCache.cpp
+    core/TrackPrefetch.h core/TrackPrefetch.cpp
     core/MusicSource.h core/MusicSource.cpp
     core/CustomSource.h core/CustomSource.cpp
     core/ScriptEngine.h core/ScriptEngine.cpp

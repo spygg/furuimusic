@@ -33,6 +33,7 @@
 #include "Library.h"
 #include "Logger.h"
 #include "OfflineCache.h"
+#include "TrackPrefetch.h"
 #include "OpenApiServer.h"
 #include "Pinyin.h"
 #include "PlayerController.h"
@@ -1768,6 +1769,48 @@ void AppController::resolveAndPlay(const Song &song)
         }
     }
 
+    // 下一首预缓存命中：上一首播稳后已把这首整首下到本地，这里直接本地起播。
+    // 比走网络快，也不会碰上直链过期（免费源最常见的切歌失败原因）；
+    // 文件不存在/被清理时 pathFor 返回空，自然回落到下面的正常取链。
+    if (song.playable) {
+        const QString prefetched = TrackPrefetch::instance()->pathFor(song, d->quality);
+        if (!prefetched.isEmpty()) {
+            Logger::write(QStringLiteral("I"),
+                          QStringLiteral("[预缓存] 命中，本地起播：%1 - %2（%3）")
+                              .arg(song.title, song.artist, QFileInfo(prefetched).fileName()));
+            // 歌词与离线缓存分支同样处理：命中路径会跳过下面的取词逻辑
+            const auto prefetchedLyrics = d->preloadedLyrics.constFind(key);
+            if (prefetchedLyrics != d->preloadedLyrics.constEnd()) {
+                PlayerController::instance()->setLyrics(prefetchedLyrics->first,
+                                                        prefetchedLyrics->second);
+            } else {
+                PlayerController::instance()->setLyrics(QString(), QString());
+                SourceManager::instance()->lyric(song, [this, key, lyricGeneration](
+                                                            const QString &lrc, const QString &trans) {
+                    if (lyricGeneration != d->lyricGen) return;
+                    if (d->preloadedLyrics.size() >= 64) d->preloadedLyrics.clear();
+                    d->preloadedLyrics.insert(key, qMakePair(lrc, trans));
+                    PlayerController::instance()->setLyrics(lrc, trans);
+                });
+            }
+            // 纯本地播放：不涉及任何音源取链，不能影响「成功源置顶/扣分」
+            d->lastResolvedUrl = QUrl::fromLocalFile(prefetched).toString();
+            d->lastPlayableHeaders.clear();
+            d->pendingEngine.clear();
+            d->pendingKey.clear();
+            d->playingEngine.clear();
+            d->playingKey.clear();
+            d->playingProviderSource.clear();
+            d->substituteBadge.clear();
+            d->currentSourceLabel = SourceConfig::instance()->nameOf(song.source);
+            PlayerController::instance()->playUrl(QUrl::fromLocalFile(prefetched), QVariantMap());
+            Library::instance()->addHistory(song);
+            setStatus(QStringLiteral("正在播放（预缓存）：%1 - %2").arg(song.title, song.artist));
+            emit playerChanged();
+            return;
+        }
+    }
+
     setStatus(QStringLiteral("正在解析「%1」的播放地址…").arg(song.title));
 
     // 歌词/封面在「切歌」这一刻就开始取，不等播放地址解析结果。
@@ -1960,6 +2003,9 @@ void AppController::preloadSong(const Song &song)
         d->preloadedAt.insert(key, QDateTime::currentMSecsSinceEpoch());
         qInfo().noquote() << QStringLiteral("[预取] 下一首直链已缓存：%1 - %2")
                                  .arg(song.title, song.artist);
+        // 直链有时效（免费源尤甚）：拿到就把整首下到本地，
+        // 切歌时直接本地起播，不再赌「这条链接几分钟后还有效」。
+        TrackPrefetch::instance()->prefetch(song, p, d->quality);
     }, true);
 }
 

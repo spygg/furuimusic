@@ -42,6 +42,7 @@ CORE_HEADERS += \
     core/SourceConfig.h \
     core/Library.h \
     core/OfflineCache.h \
+    core/TrackPrefetch.h \
     core/MusicSource.h \
     core/CustomSource.h \
     core/ScriptEngine.h \
@@ -73,6 +74,7 @@ CORE_SOURCES += \
     core/SourceConfig.cpp \
     core/Library.cpp \
     core/OfflineCache.cpp \
+    core/TrackPrefetch.cpp \
     core/MusicSource.cpp \
     core/CustomSource.cpp \
     core/ScriptEngine.cpp \
