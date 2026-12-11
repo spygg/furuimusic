@@ -1,6 +1,9 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+// FileDialog：Qt6 在 Android/Windows/macOS 是原生选择器；Qt5.15 兼容层用
+// QtQuick.Dialogs 1.x（fileUrl/fileUrls），onAccepted 里已做两套 API 兼容
+import QtQuick.Dialogs
 
 Item {
     id: root
@@ -1023,6 +1026,34 @@ Item {
 
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: cLine }
 
+            // 意见反馈：组正文/截图/日志，调起系统邮件客户端发到指定邮箱
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "意见反馈"; color: cText; font.pixelSize: theme.fontMd }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "遇到问题或有功能建议？写几句话发邮件给我们"
+                        color: cSub
+                        font.pixelSize: theme.fontSm
+                        wrapMode: Text.Wrap
+                    }
+                }
+                Button {
+                    id: fbBtn
+                    text: "写反馈"
+                    Layout.preferredHeight: theme.touchMin
+                    background: Rectangle { radius: 6; color: cPrimarySoft; border.color: cLine }
+                    contentItem: Text { text: fbBtn.text; color: cPrimary; font.pixelSize: theme.fontSm; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    onClicked: feedbackOverlay.show = true
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: cLine }
+
             // 在线检测更新：检查 -> 弹层展示更新说明 -> 同意后应用内直接下载 -> 安装
             RowLayout {
                 Layout.fillWidth: true
@@ -1074,6 +1105,206 @@ Item {
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
             }
+        }
+    }
+
+    // 意见反馈弹层：正文 + 截图（至多 4 张）+ 可选日志，经系统邮件客户端发出
+    Rectangle {
+        id: feedbackOverlay
+        objectName: "feedbackOverlay"
+        anchors.fill: parent
+        z: 20
+        color: "#88000000"
+        visible: opacity > 0
+        opacity: show ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 150 } }
+        property bool show: false
+        // 选中待发的截图（file:// URL 或本地路径，交 C++ 统一转换/校验）
+        property var photos: []
+        // 关闭不清内容：写到一半误触返回，回来还能接着写
+
+        MouseArea { anchors.fill: parent; onClicked: feedbackOverlay.show = false }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 32, 520)
+            height: Math.min(parent.height - 40, 640)
+            radius: theme.radiusLg
+            color: cCard
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 20
+                spacing: 12
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "意见反馈"
+                    color: cText
+                    font.pixelSize: 18
+                    font.bold: true
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "内容将调起邮件应用发送到 justrock@outlook.com；设备信息会自动附在正文里。"
+                    color: cSub
+                    font.pixelSize: theme.fontSm
+                    wrapMode: Text.Wrap
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(180, feedbackOverlay.height * 0.32)
+                    radius: 8
+                    color: cBg
+                    border.width: 1
+                    border.color: cLine
+
+                    TextArea {
+                        id: fbBody
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        placeholderText: "说说遇到的问题（怎么操作、什么表现），或想要的功能…"
+                        color: cText
+                        placeholderTextColor: cSub
+                        font.pixelSize: theme.fontSm
+                        wrapMode: TextArea.Wrap
+                        background: null
+                        selectionColor: cPrimary
+                    }
+                }
+
+                // 截图区：已选文件 chip + 添加按钮，超出 4 张给出提示
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Repeater {
+                        model: feedbackOverlay.photos
+
+                        Rectangle {
+                            width: fbChipName.width + 30
+                            height: 28
+                            radius: 14
+                            color: cPrimarySoft
+                            Row {
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: 10
+                                spacing: 6
+                                Text {
+                                    id: fbChipName
+                                    text: String(modelData).split("/").pop()
+                                    color: cPrimary
+                                    font.pixelSize: theme.fontXs
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
+                                Text {
+                                    text: "×"
+                                    color: cPrimary
+                                    font.pixelSize: theme.fontSm
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        anchors.margins: -6
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            const rest = feedbackOverlay.photos.filter(
+                                                function (p) { return p !== modelData })
+                                            feedbackOverlay.photos = rest
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: fbAddLabel.width + 24
+                        height: 28
+                        radius: 14
+                        color: cLine
+                        Text {
+                            id: fbAddLabel
+                            anchors.centerIn: parent
+                            text: "+ 添加截图"
+                            color: cText
+                            font.pixelSize: theme.fontXs
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: photoDialog.open()
+                        }
+                    }
+                }
+
+                CheckBox {
+                    id: fbLogCheck
+                    text: "附带最近日志（用于定位问题）"
+                    font.pixelSize: theme.fontSm
+                    contentItem: Text {
+                        text: fbLogCheck.text
+                        color: cText
+                        font.pixelSize: theme.fontSm
+                        verticalAlignment: Text.AlignVCenter
+                        leftPadding: fbLogCheck.indicator ? fbLogCheck.indicator.width + fbLogCheck.spacing : 0
+                    }
+                }
+
+                Item { Layout.fillHeight: true }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    Button {
+                        id: fbCancel
+                        text: "取消"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: theme.touchMin
+                        background: Rectangle { radius: 6; color: cLine }
+                        contentItem: Text { text: fbCancel.text; color: cText; font.pixelSize: theme.fontSm; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                        onClicked: feedbackOverlay.show = false
+                    }
+                    Button {
+                        id: fbSend
+                        text: "发送"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: theme.touchMin
+                        background: Rectangle { radius: 6; color: cPrimary }
+                        contentItem: Text { text: fbSend.text; color: "#FFFFFF"; font.pixelSize: theme.fontSm; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                        onClicked: {
+                            const res = feedback.send(fbBody.text,
+                                                      feedbackOverlay.photos,
+                                                      fbLogCheck.checked)
+                            app.notify(res, "success")
+                            feedbackOverlay.show = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 截图选择器：Qt6（Android/桌面）走 selectedFiles，Qt5 兼容层走 fileUrls/fileUrl
+    FileDialog {
+        id: photoDialog
+        title: "选择截图"
+        nameFilters: ["图片 (*.jpg *.jpeg *.png *.webp *.gif *.bmp)"]
+        onAccepted: {
+            let picked = []
+            if (typeof selectedFiles !== "undefined" && selectedFiles && selectedFiles.length > 0)
+                picked = selectedFiles
+            else if (typeof fileUrls !== "undefined" && fileUrls && fileUrls.length > 0)
+                picked = fileUrls
+            else if (typeof fileUrl !== "undefined" && fileUrl && String(fileUrl).length > 0)
+                picked = [fileUrl]
+            let rest = feedbackOverlay.photos.slice()
+            for (let i = 0; i < picked.length && rest.length < 4; i++) {
+                const u = picked[i].toString()
+                if (rest.indexOf(u) < 0)
+                    rest.push(u)
+            }
+            feedbackOverlay.photos = rest
         }
     }
 

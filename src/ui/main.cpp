@@ -26,6 +26,7 @@
 #include "../core/Library.h"
 #include "../core/Logger.h"
 #include "../core/Diagnostics.h"
+#include "../core/Feedback.h"
 #include "../core/ScriptEngine.h"
 #include "../core/Settings.h"
 #include "../core/SourceManager.h"
@@ -278,6 +279,9 @@ int main(int argc, char *argv[])
     // 现场诊断：车机/一体机没有 adb，QML 把窗口、安全区、外壳、页面几何推给 diag，
     // 统一进日志；设置页可一键复制/分享整份报告（相当于远程取一次 adb 现场）。
     engine.rootContext()->setContextProperty(QStringLiteral("diag"), &diag);
+    // 用户反馈：组内容（正文 + 截图 + 日志）并调起系统邮件客户端发到指定邮箱
+    Furui::Feedback feedback;
+    engine.rootContext()->setContextProperty(QStringLiteral("feedback"), &feedback);
     // QML 组件加载失败时 Qt 只在部分路径打印警告；排障时打开 FURUI_QML_WARN=1 可确保全量输出，
     // 否则 Loader 静默变成空壳（status=Error）很难定位。
     if (!qEnvironmentVariableIsEmpty("FURUI_QML_WARN")) {
@@ -555,6 +559,22 @@ int main(int argc, char *argv[])
                     };
                     for (QQuickItem *child : window->contentItem()->childItems())
                         if (seekSupport(child)) break;
+                }
+                // FURUI_CAPTURE_FEEDBACK=1：打开设置页「意见反馈」弹层（配 PAGE=3），
+                // 与 SUPPORT 同拍同套路
+                if (qEnvironmentVariableIntValue("FURUI_CAPTURE_FEEDBACK") > 0
+                    && window->contentItem()) {
+                    std::function<bool(QQuickItem *)> seekFb = [&seekFb](QQuickItem *it) -> bool {
+                        if (it->objectName() == QLatin1String("feedbackOverlay")) {
+                            it->setProperty("show", true);
+                            return true;
+                        }
+                        for (QQuickItem *c : it->childItems())
+                            if (seekFb(c)) return true;
+                        return false;
+                    };
+                    for (QQuickItem *child : window->contentItem()->childItems())
+                        if (seekFb(child)) break;
                 }
                 // FURUI_CAPTURE_HISTORY=1：截「历史搜索」下拉。
                 // 窗口激活会抢走焦点，直接调 QML 探针展开面板，不依赖 TextField 焦点

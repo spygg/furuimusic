@@ -149,6 +149,7 @@ set(CORE_FILES
     core/OpenApiWeb.h
     core/Logger.h core/Logger.cpp
     core/Diagnostics.h core/Diagnostics.cpp
+    core/Feedback.h core/Feedback.cpp
     core/Aes128.h core/Aes128.cpp
     core/UserApi.h core/UserApi.cpp
     core/NeteaseCrypto.h core/NeteaseCrypto.cpp
