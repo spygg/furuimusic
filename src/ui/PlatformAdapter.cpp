@@ -837,22 +837,20 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
     s_firstInsetsLog = false;
     // 每次安全区变化都留一行：现场排查「界面被挤到顶部 / 留白太大」时，
     // 一眼能看出是窗口被压扁、系统栏占位，还是两套算法给出了不同答案。
-    // multi / ignoreB / avail 必须一起打：
+    // multi / avail 必须一起打：
     //   multi=1  → 分屏，底部差额已按「溢出」重算（车机 ROM 仍上报 dock 高度）
-    //   ignoreB=1 → 用户开了「忽略底部安全区」，最终底部边距被 QML 强制 0
     //   avail    → 系统可用区，比整屏矮说明系统自己让出了系统栏，不该再补
     {
         const QRect iScr = window && window->screen() ? window->screen()->geometry() : QRect();
         const QRect iAv = window && window->screen() ? window->screen()->availableGeometry()
                                                      : QRect();
-        const int ignoreB = Settings::boolean(QStringLiteral("ignoreBottomInset"), false) ? 1 : 0;
         // ub = 屏幕可用底边（屏高 − 底部系统栏）：b 的溢出判据就是拿表面底边和它比，
         // 排查「底部被 dock 遮挡」时先看这一对（srfB 在分屏切换行里）。
         const qreal iUb = static_cast<qreal>(iScr.height())
                           - qMax(0.0, static_cast<qreal>(m_lastOsBottom));
         qInfo("[UI] insets: win=%dx%d at %d,%d scr=%dx%d avail=%dx%d@%d,%d "
               "os=%d,%d,%d,%d ub=%.0f safeT/L/R=%.0f/%.0f/%.0f ime=%d src=%s srf=%.0f/%.0f "
-              "multi=%d ignoreB=%d -> %d,%d,%d,%d",
+              "multi=%d ovfB=%d -> %d,%d,%d,%d",
               window ? int(window->width()) : -1, window ? int(window->height()) : -1,
               window ? window->x() : -1, window ? int(window->y()) : -1,
               iScr.width(), iScr.height(), iAv.width(), iAv.height(), iAv.x(), iAv.y(),
@@ -862,7 +860,7 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
               int(imeVisible),
               fromPlatform ? "os" : "fallback",
               m_surfaceOffsetTop, m_surfaceOffsetLeft,
-              int(multiWin), ignoreB,
+              int(multiWin), m_insetBottomOverflow ? 1 : 0,
               int(l), int(t), int(r), int(b));
     }
 #if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -913,7 +911,7 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
                               ? window->screen()->availableGeometry() : QRect();
         m_diag = QStringLiteral("win=%1x%2@%3,%4 scr=%5x%6@%7,%8 avail=%9x%10@%11,%12 "
                                 "srf=%13/%14 os=%15/%16/%17/%18 safe=%19/%20/%21 "
-                                "-> %22/%23/%24/%25 multi=%26 ignoreB=%27")
+                                "-> %22/%23/%24/%25 multi=%26 ovfB=%27")
                      .arg(winRect.width()).arg(winRect.height())
                      .arg(winRect.x()).arg(winRect.y())
                      .arg(scr.width()).arg(scr.height())
@@ -927,7 +925,7 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
                      .arg(int(m_lastSafeRight))
                      .arg(int(l)).arg(int(t)).arg(int(r)).arg(int(b))
                      .arg(multiWin ? 1 : 0)
-                     .arg(Settings::boolean(QStringLiteral("ignoreBottomInset"), false) ? 1 : 0);
+                     .arg(m_insetBottomOverflow ? 1 : 0);
     }
     emit insetsChanged();
 }

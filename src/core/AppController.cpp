@@ -892,13 +892,6 @@ bool AppController::vipSubstituteEnabled() const { return true; }
 bool AppController::autoToggleSource() const { return true; }
 bool AppController::sourceRaceEnabled() const
 { return Settings::boolean(QStringLiteral("sourceRace"), true); }
-// 车机/平板分屏后底部安全区被 ROM 误报（把车机 dock 当 systemBars 上报），
-// 整页会被顶上去且退出分屏也回不来。数码侧已按多窗口/可用区修了一版，
-// 但 OEM 行为差异太大，留一个手动开关让用户一键回到贴底布局。
-bool AppController::ignoreBottomInset() const
-{ return Settings::boolean(QStringLiteral("ignoreBottomInset"), false); }
-void AppController::setIgnoreBottomInset(bool on)
-{ setSetting(QStringLiteral("ignoreBottomInset"), on); }
 
 QString AppController::sourceFirstOrder() const
 { return Settings::sourceFirstOrder(); }

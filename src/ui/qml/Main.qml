@@ -306,12 +306,10 @@ ApplicationWindow {
                                   ? 2   // 横屏：状态栏已由 contentItem 让出，只留呼吸
                                   : Math.max(0, platform.insetTop - (cutoutPhone ? 8 : 4)))
                                  + (carNoTopInset ? 48 : 0)
-        // 「忽略底部安全区」只用来抵消「ROM 上报的系统栏高度不可信」造成的多余留白，
-        // 不能连「内容真的越界」一起抹掉：分屏状态直接启动时车机把窗口顶进 dock 32dp，
-        // 那 32dp 必须收回（insetBottomOverflow）。开关开着也不吃这部分，
-        // 否则用户一旦留下这个开关，修复永远生效不了（2026-12-11 车机实测踩过）。
-        anchors.bottomMargin: (app.ignoreBottomInset && !platform.insetBottomOverflow)
-                              ? 0 : platform.insetBottom
+        // 底部边距完全由 PlatformAdapter 自动判定（原先的「忽略底部安全区」手动开关已移除）：
+        // 系统栏让位、表面真实越界、可用区三种来源在 C++ 侧已经分得清，
+        // 再留一个人工开关只会让「到底是自动判错还是开关没关」变成第二层不确定。
+        anchors.bottomMargin: platform.insetBottom
     source: win.shellSource
 
     // Qt 只把按键派发给 activeFocusItem，焦点为空时事件直接被丢弃（不是发给 contentItem），
@@ -411,7 +409,6 @@ ApplicationWindow {
                 + " inset=" + [platform.insetLeft, platform.insetTop,
                                platform.insetRight, platform.insetBottom].join("/")
                 + " ovfB=" + (platform.insetBottomOverflow ? 1 : 0)
-                + " ignoreB=" + (app.ignoreBottomInset ? 1 : 0)
                 + " multi=" + (inMultiWindow ? 1 : 0)
                 + " compact=" + (compact ? 1 : 0)
                 + " page=" + pageName(pageIndex)
@@ -802,13 +799,6 @@ ApplicationWindow {
                        ok ? "success" : "error")
         }
         function onDownloadFinished(path) { toast.show("下载完成：" + path, "success") }
-        // 兜底开关：车机分屏后底部多出空白时用户会来关这个开关。
-        // 关/开都必须留痕（含当时的安全区），否则这次尝试在日志里查不到任何证据。
-        function onIgnoreBottomInsetChanged() {
-            win.uiLog("忽略底部安全区=" + (app.ignoreBottomInset ? 1 : 0))
-            platform.refreshInsets(win)
-            win.diagSoon("忽略安全区开关")
-        }
     }
 
     // 在线更新：启动自动检查与下载失败用全局 Toast；有新版本时引导到「设置」页，
