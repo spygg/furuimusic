@@ -123,7 +123,7 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: "车机/平板切换分屏后整页往上跳、底部空出一条时打开：界面直接贴窗口底边，不再让出系统 dock 那一截。正常设备保持关闭。"
+                text: "车机/平板切换分屏后整页往上跳、底部空出一条时打开：界面直接贴窗口底边，不再让出系统 dock 那一截。正常设备保持关闭。注意它只能去掉多余留白，若内容被底部系统栏压住（贴边/被切掉），这个开关不起作用也不该打开。"
                 color: cSub
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap

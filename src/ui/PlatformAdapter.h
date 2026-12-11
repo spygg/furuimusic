@@ -49,6 +49,11 @@ class PlatformAdapter : public QObject {
     Q_PROPERTY(qreal insetTop READ insetTop NOTIFY insetsChanged)
     Q_PROPERTY(qreal insetRight READ insetRight NOTIFY insetsChanged)
     Q_PROPERTY(qreal insetBottom READ insetBottom NOTIFY insetsChanged)
+    // 底部边距里有多少属于「内容真的越界」而不是「系统栏让位」。
+    // 分屏状态直接启动时车机 ROM 把窗口高度给成可用区高、又把表面下移了一个状态栏，
+    // 内容底边实际探进 dock 32dp —— 这 32dp 必须收回，且不能被「忽略底部安全区」
+    // 开关抹掉：那个开关的语义是「不信 ROM 上报的系统栏高度」，不是「允许内容出界」。
+    Q_PROPERTY(bool insetBottomOverflow READ insetBottomOverflow NOTIFY insetsChanged)
     // 最近一次安全区计算的现场快照（窗口/屏幕/可用区/表面偏移/系统上报值/最终边距/
     // 是否多窗口）。「切换分屏后整页上移」「退出分屏回不到原位」这类问题只能靠它定位：
     // 是边距多补了，还是窗口本身没恢复全屏，一眼可辨。设置页诊断面板会带上这一行。
@@ -124,6 +129,7 @@ public:
     qreal osSafeRight() const { return m_lastSafeRight; }
     qreal insetRight() const { return m_insetRight; }
     qreal insetBottom() const { return m_insetBottom; }
+    bool insetBottomOverflow() const { return m_insetBottomOverflow; }
     QString insetsDiag() const { return m_diag; }
 
     // 本地路径转 QML 可用的 file:// URL，避免页面自己拼字符串
@@ -159,6 +165,9 @@ private:
     qreal m_insetTop = 0;
     qreal m_insetRight = 0;
     qreal m_insetBottom = 0;
+    // 本次底部边距是否由「表面真实越界」收回而来（见 Q_PROPERTY 注释）
+    bool m_insetBottomOverflow = false;
+    bool m_emittedBottomOverflow = false;
     // 已接上 safeAreaMarginsChanged 的窗口：Qt 的 UniqueConnection 不支持 lambda，
     // 这里自己记一个，避免每次 refreshInsets 重复 connect
     QPointer<QQuickWindow> m_safeAreaWindow;

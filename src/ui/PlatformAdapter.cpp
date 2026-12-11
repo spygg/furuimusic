@@ -822,6 +822,7 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
     static bool s_firstInsetsLog = true;
     if (!s_firstInsetsLog && qFuzzyCompare(l, m_insetLeft) && qFuzzyCompare(t, m_insetTop)
         && qFuzzyCompare(r, m_insetRight) && qFuzzyCompare(b, m_insetBottom)
+        && m_insetBottomOverflow == m_emittedBottomOverflow
         && qFuzzyCompare(m_lastSafeTop, m_emittedSafeTop)
         && qFuzzyCompare(m_lastSafeLeft, m_emittedSafeLeft)
         && qFuzzyCompare(m_lastSafeRight, m_emittedSafeRight)
@@ -884,10 +885,24 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
     m_insetTop = t;
     m_insetRight = r;
     m_insetBottom = b;
+    // 这次的底部边距里有没有「内容真的越界」成分：
+    // 表面真实底边 > 屏幕可用底边（屏高 − 底部系统栏）即为越界。QML 用它把
+    // 「忽略底部安全区」开关限制在「系统栏让位」范围内 —— 越界是不可争的事实，
+    // 开关不该把它一起抹掉，否则 ROM 把窗口顶进 dock 时内容就永远收不回来。
+    if (b > 0.5 && window && window->screen()) {
+        const qreal scrH = static_cast<qreal>(window->screen()->geometry().height());
+        const qreal usable = scrH - qMax(0.0, static_cast<qreal>(m_lastOsBottom));
+        const qreal srfBottom = static_cast<qreal>(window->y()) + m_surfaceOffsetTop
+                                + window->height();
+        m_insetBottomOverflow = srfBottom > usable + 1.0;
+    } else {
+        m_insetBottomOverflow = false;
+    }
     m_emittedSafeTop = m_lastSafeTop;
     m_emittedSafeLeft = m_lastSafeLeft;
     m_emittedSafeRight = m_lastSafeRight;
     m_emittedOsTop = m_lastOsTop;
+    m_emittedBottomOverflow = m_insetBottomOverflow;
     {
         // 诊断快照：分屏/旋转后「整页上移」到底是边距多补还是窗口没恢复，
         // 靠这一行数字直接判定（设置页「诊断报告」会带上）。

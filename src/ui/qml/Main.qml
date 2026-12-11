@@ -306,7 +306,12 @@ ApplicationWindow {
                                   ? 2   // 横屏：状态栏已由 contentItem 让出，只留呼吸
                                   : Math.max(0, platform.insetTop - (cutoutPhone ? 8 : 4)))
                                  + (carNoTopInset ? 48 : 0)
-        anchors.bottomMargin: app.ignoreBottomInset ? 0 : platform.insetBottom
+        // 「忽略底部安全区」只用来抵消「ROM 上报的系统栏高度不可信」造成的多余留白，
+        // 不能连「内容真的越界」一起抹掉：分屏状态直接启动时车机把窗口顶进 dock 32dp，
+        // 那 32dp 必须收回（insetBottomOverflow）。开关开着也不吃这部分，
+        // 否则用户一旦留下这个开关，修复永远生效不了（2026-12-11 车机实测踩过）。
+        anchors.bottomMargin: (app.ignoreBottomInset && !platform.insetBottomOverflow)
+                              ? 0 : platform.insetBottom
     source: win.shellSource
 
     // Qt 只把按键派发给 activeFocusItem，焦点为空时事件直接被丢弃（不是发给 contentItem），
@@ -405,6 +410,8 @@ ApplicationWindow {
                 + " bm=" + Math.round(shell.anchors.bottomMargin)
                 + " inset=" + [platform.insetLeft, platform.insetTop,
                                platform.insetRight, platform.insetBottom].join("/")
+                + " ovfB=" + (platform.insetBottomOverflow ? 1 : 0)
+                + " ignoreB=" + (app.ignoreBottomInset ? 1 : 0)
                 + " multi=" + (inMultiWindow ? 1 : 0)
                 + " compact=" + (compact ? 1 : 0)
                 + " page=" + pageName(pageIndex)
