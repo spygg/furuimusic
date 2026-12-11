@@ -38,6 +38,10 @@ Item {
     // 在线音源（LX 脚本）列表默认收起：脚本可能有十几个，每项又有能力说明、状态和时间，
     // 全展开会把设置页撑得很长；点标题即可展开/收起。
     property bool sourcesExpanded: false
+    // 本次检查更新是否由用户在本页主动点「检查更新」发起。
+    // 后台/启动自动检查只留一条全局 Toast，不再自动弹更新说明盖住整页；
+    // 只有手动点检查才展开弹层（否则用户正在用别的设置项，突然被一层说明挡住）。
+    property bool manualCheck: false
     // 诊断日志尾部同样默认收起：那块是等宽字体的原始快照/日志尾巴，平时没人看，
     // 摊在页面上能占掉半屏。只在打开「写入日志文件」后出现，点标题才展开。
     property bool diagLogExpanded: false
@@ -1074,7 +1078,11 @@ Item {
                     enabled: !updater.checking && !updater.downloading && !updater.verifying
                     background: Rectangle { radius: 6; color: cPrimarySoft; border.color: cLine }
                     contentItem: Text { text: checkBtn.text; color: cPrimary; font.pixelSize: theme.fontSm; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                    onClicked: updater.checkForUpdates()
+                    onClicked: {
+                        // 手动检查：允许弹出更新说明（自动检查只提示、不弹层）
+                        root.manualCheck = true
+                        updater.checkForUpdates()
+                    }
                 }
             }
 
@@ -1293,7 +1301,9 @@ Item {
         }
     }
 
-    // 支持开发者弹层：微信 / 支付宝收款码并排展示，点空白处或「下次再说」关闭
+    // 支持开发者弹层：微信 / 支付宝收款码并排展示。
+    // 只允许点「下次再说」关闭：收款码在车机/平板上很容易被误触，
+    // 以前点空白处就消失，用户还没来得及扫码页面就没了。
     Rectangle {
         id: supportOverlay
         objectName: "supportOverlay"
@@ -1304,7 +1314,8 @@ Item {
         opacity: show ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 150 } }
         property bool show: false
-        MouseArea { anchors.fill: parent; onClicked: supportOverlay.show = false }
+        // 只吃掉空白处的点击、拦穿透，不再关闭弹层
+        MouseArea { anchors.fill: parent }
 
         Rectangle {
             anchors.centerIn: parent
@@ -1565,7 +1576,11 @@ Item {
     Connections {
         target: updater
         function onCheckFinished(hasUpdate, message) {
-            if (hasUpdate) {
+            // 只有本页手动点「检查更新」才展开弹层；启动/后台自动检查保持安静，
+            // 提示由 Main.qml 的全局 Toast 负责（用户原话：检测到升级别跳页面，提示一下即可）
+            const manual = root.manualCheck
+            root.manualCheck = false
+            if (hasUpdate && manual) {
                 updateOverlay.errorText = ""
                 updateOverlay.show = true
             }

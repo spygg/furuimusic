@@ -801,13 +801,13 @@ ApplicationWindow {
         function onDownloadFinished(path) { toast.show("下载完成：" + path, "success") }
     }
 
-    // 在线更新：启动自动检查与下载失败用全局 Toast；有新版本时引导到「设置」页，
-    // 弹层（更新说明/下载进度/安装）内聚在 SettingsPage 里
+    // 在线更新：启动自动检查与下载失败只走全局 Toast，不再自动弹更新说明
+    // （检测到新版只提示一句；要装再进「设置」手动点「检查更新」展开弹层）
     Connections {
         target: updater
         function onCheckFinished(hasUpdate, message) {
             if (hasUpdate)
-                toast.show("发现新版本 " + updater.remoteVersion + "，可到「设置」页更新", "info")
+                toast.show("发现新版本 v" + updater.remoteVersion + "，可在「设置 → 检查更新」查看", "info")
         }
         function onDownloadFinished(path) { toast.show("更新包下载完成：" + path, "success") }
         function onDownloadFailed(error) { toast.show("更新下载失败：" + error, "error") }
