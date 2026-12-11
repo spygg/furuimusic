@@ -14,7 +14,9 @@
 #include <QSslSocket>
 #include <QSet>
 #include <QTimer>
+#include <QJsonObject>
 #include <QUrl>
+#include <QUrlQuery>
 #include <algorithm>
 #include <memory>
 
@@ -2013,6 +2015,22 @@ void AppController::preloadSong(const Song &song)
             d->preloaded.clear();
             d->preloadedAt.clear();
         }
+        // 腾讯曲目：脚本层多半只拿得到 60s 试听（RS02），预取前先用 vkeys 换整首
+        // 直链——切歌时既不用等取链，也不会先播一分钟才发现是试听。
+        if (song.source == QLatin1String("qq")) {
+            fetchTencentFullUrl(song, 0, [this, song, key, p, gen](const Playable &full) {
+                if (gen != d->preloadGen) return;
+                const Playable use = full.ok ? full : p;
+                d->preloaded.insert(key, use);
+                d->preloadedAt.insert(key, QDateTime::currentMSecsSinceEpoch());
+                qInfo().noquote() << QStringLiteral("[预取] 下一首直链已缓存：%1 - %2（%3）")
+                                         .arg(song.title, song.artist,
+                                              full.ok ? QStringLiteral("vkeys 整首")
+                                                      : QStringLiteral("平台直链"));
+                TrackPrefetch::instance()->prefetch(song, use, d->quality);
+            });
+            return;
+        }
         d->preloaded.insert(key, p);
         d->preloadedAt.insert(key, QDateTime::currentMSecsSinceEpoch());
         qInfo().noquote() << QStringLiteral("[预取] 下一首直链已缓存：%1 - %2")
@@ -2142,8 +2160,64 @@ void AppController::checkTrialClip()
                       .arg(actual / 1000)
                       .arg(expected / 1000));
     setStatus(QStringLiteral("该音源只有试听，正在换源…"));
-    // 源本身是通的（也确实是这首歌），只是不给整首：不扣这个源的印象分
-    startAlternateFallback(song, 0, QStringLiteral("音源只返回试听片段"), false);
+    // 腾讯曲目先试免费直链：vkeys 对 VIP 曲目仍给 M800/M500/C600 的整首文件
+    // （实测「圣徒」7.0MB / 175s），拿不到再走原来的换源流程
+    const quint64 gen = ++d->fallbackGen;
+    d->inFallback = true;
+    fetchTencentFullUrl(song, 0, [this, gen, song](const Playable &p) {
+        if (gen != d->fallbackGen) return;      // 期间已切歌/已换源
+        d->inFallback = false;
+        if (p.ok) {
+            d->trialChecked = false;            // 新的直链起播后重新核对
+            d->triedFallback.insert(QStringLiteral("vkeys"));
+            applyResolveResult(song, p);
+            return;
+        }
+        // 直链也没有整首：回到换源流程，让脚本层再试一圈
+        startAlternateFallback(song, 0, QStringLiteral("音源只返回试听片段"), false);
+    });
+}
+
+// 腾讯免费直链：api.vkeys.cn 的 song/link 接口按音质 ID 给直链，
+// 8 = 320k mp3（M800）、6 = 128k mp3（M500）、4 = 128k m4a（C600）；
+// 2 及以下给的是 RS02 试听片段，不能用。musicdl 之所以「什么歌都能下」，
+// 关键就是它按最高音质逐个降级 + 用文件大小校验完整性后再收下。
+void AppController::fetchTencentFullUrl(const Song &song, int qualityStep,
+                                        const std::function<void(const Playable &)> &cb)
+{
+    static const QVector<int> qualities {8, 6, 4};
+    if (song.source != QLatin1String("qq") || song.sourceId.isEmpty()
+        || qualityStep >= qualities.size()) {
+        cb(Playable());
+        return;
+    }
+    QUrl url(QStringLiteral("https://api.vkeys.cn/music/tencent/song/link"));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("mid"), song.sourceId);
+    query.addQueryItem(QStringLiteral("quality"), QString::number(qualities.at(qualityStep)));
+    url.setQuery(query);
+    QVariantMap headers;
+    headers.insert(QStringLiteral("User-Agent"), QStringLiteral("Mozilla/5.0"));
+    HttpClient::instance()->request(QStringLiteral("GET"), url, headers, QByteArray(),
+        [this, song, qualityStep, cb](const HttpClient::Reply &r) {
+            QString link;
+            if (r.ok) {
+                const QJsonObject data = r.json.object().value(QStringLiteral("data")).toObject();
+                link = data.value(QStringLiteral("url")).toString();
+            }
+            if (!link.startsWith(QLatin1String("http"))) {
+                fetchTencentFullUrl(song, qualityStep + 1, cb);   // 换低一档音质再试
+                return;
+            }
+            Playable p;
+            p.url = QUrl(link);
+            p.ok = true;
+            p.source = QStringLiteral("vkeys");
+            p.substituted = true;
+            p.substituteSource = QStringLiteral("vkeys 直链");
+            p.message = QStringLiteral("平台只有试听，已换成直链音源");
+            cb(p);
+        });
 }
 
 void AppController::startAlternateFallback(const Song &song, qint64 failedPos, const QString &msg,

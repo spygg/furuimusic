@@ -546,6 +546,11 @@ private:
     // 平台对 VIP 曲目常只下发 60s 试听：比对播放器真实时长与元数据，
     // 明显短一截就换源（优先自定义音源），避免听一分钟就被切走
     void checkTrialClip();
+    // 腾讯免费直链兜底（api.vkeys.cn）：平台只给 60s 试听或直接拒绝时，
+    // 用 songmid 换 M800/M500/C600 的整首地址（实测 VIP 曲目也能拿到）。
+    // 按 qualityStep 逐个音质降级，全部拿不到回调 ok=false。
+    void fetchTencentFullUrl(const Song &song, int qualityStep,
+                             const std::function<void(const Playable &)> &cb);
     // 所有音源都失败后的统一处理：自动跳到下一首（连续失败数达到队列长度则停下并提示），
     // 供「取链全失败」和「换源播放全失败」两条路径共用。
     void autoAdvanceAfterFailure(const QString &songLabel, const QString &msg,
