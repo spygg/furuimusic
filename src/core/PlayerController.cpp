@@ -1076,6 +1076,8 @@ void PlayerController::setQueue(const QVector<Song> &songs, int index,
         for (Song &s : m_queue) s.extra.insert(QStringLiteral("__roamContext"), context);
     }
     m_currentIndex = qBound(-1, index, m_queue.size() - 1);
+    // 换了整个上下文（新歌单/新搜索），旧播放路径对新队列没有意义
+    m_backHistory.clear();
     m_pendingSeek = 0;   // 用户显式换歌/开新列表，不再套用续播位置
     m_resumeSeekReady = false;
     m_resumeSeekTimer->stop();
@@ -1120,6 +1122,11 @@ void PlayerController::removeQueue(int index)
     }
 
     if (m_currentIndex > index) --m_currentIndex;
+    // 回退路径里的位置随队列前移；被删的那首直接从路径里剔除
+    for (int i = m_backHistory.size() - 1; i >= 0; --i) {
+        if (m_backHistory.at(i) == index) m_backHistory.remove(i);
+        else if (m_backHistory.at(i) > index) --m_backHistory[i];
+    }
     emit queueChanged();
 }
 
@@ -1130,6 +1137,7 @@ void PlayerController::clearQueue()
     ++m_playGen;
     m_queue.clear();
     m_currentIndex = -1;
+    m_backHistory.clear();
     m_currentUrl = QUrl();
     m_headers.clear();
     m_player->stop();
@@ -1141,6 +1149,7 @@ void PlayerController::clearQueue()
 void PlayerController::setCurrentIndex(int index)
 {
     if (index < 0 || index >= m_queue.size()) return;
+    pushBackHistory(m_currentIndex);
     m_currentIndex = index;
     m_pendingSeek = 0;
     m_resumeSeekReady = false;
@@ -1247,6 +1256,7 @@ void PlayerController::advance(bool allowRecommend)
         nextIndex = (m_currentIndex + 1) % m_queue.size();
         break;
     }
+    pushBackHistory(m_currentIndex);
     m_currentIndex = nextIndex;
     m_pendingSeek = 0;
     m_resumeSeekReady = false;
@@ -1255,6 +1265,14 @@ void PlayerController::advance(bool allowRecommend)
           qUtf8Printable(m_queue.at(nextIndex).title));
     emit mediaChanged();
     emitRequest(nextIndex);
+}
+
+void PlayerController::pushBackHistory(int index)
+{
+    if (index < 0) return;
+    if (!m_backHistory.isEmpty() && m_backHistory.last() == index) return;
+    if (m_backHistory.size() >= 100) m_backHistory.removeFirst();
+    m_backHistory.append(index);
 }
 
 void PlayerController::insertAfterCurrent(const QVector<Song> &songs)
@@ -1275,6 +1293,27 @@ void PlayerController::previous()
     if (m_queue.isEmpty()) return;
     m_advancing = false;
     m_ended = false;
+    // 「上一首」优先按真实播放路径回退：随机/漫游切歌后，相邻 index 不是
+    // 播放过的上一首。栈在每次切歌（advance/手动点播）时压入旧 index，
+    // 这里弹栈回退；弹出的歌不再压回去——连按上一首就是一路往回走。
+    while (!m_backHistory.isEmpty()) {
+        const int prev = m_backHistory.takeLast();
+        if (prev < 0 || prev >= m_queue.size()) {
+            // 队列被增删过、栈里的位置已失真：整条路径作废，走相邻回退
+            m_backHistory.clear();
+            break;
+        }
+        if (prev == m_currentIndex) continue;   // 去重后仍可能碰到当前歌，继续往前弹
+        m_currentIndex = prev;
+        m_pendingSeek = 0;
+        m_resumeSeekReady = false;
+        m_resumeSeekTimer->stop();
+        qInfo("上一首（按播放路径）：index %d / %d「%s」", prev, int(m_queue.size()),
+              qUtf8Printable(m_queue.at(prev).title));
+        emit mediaChanged();
+        emitRequest(prev);
+        return;
+    }
     // 上一首就是上一首：不再走「已播 5 秒就先重头播本曲」的行业惯例。
     // 那样第一次点击只是 restart、第二次才真换歌，真机上会被当成按钮失灵。
     int prev = m_currentIndex - 1;

@@ -135,6 +135,8 @@ signals:
 private:
     explicit PlayerController(QObject *parent = nullptr);
     void advance(bool allowRecommend);
+    // 切歌前记录回退路径：与栈顶重复不压、上限 100 防无限膨胀
+    void pushBackHistory(int index);
     void updateLyric(qint64 pos);
     void emitRequest(int index);
     // 位置已到结尾（或已判定播完）：在线流在 EOF 处常报 "Internal error / Failed to read"，
@@ -163,6 +165,9 @@ private:
 #endif
     QVector<Song> m_queue;
     int m_currentIndex = -1;
+    // 真实播放路径（回退用）：每次切歌把旧 index 压栈，「上一首」优先从这里弹，
+    // 随机模式下相邻 index 不是上一首。队列整体替换时清空。
+    QVector<int> m_backHistory;
     int m_mode = 1;          // 默认列表循环
     int m_volume = 80;
     int m_volumeBeforeMute = 0;
