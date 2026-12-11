@@ -162,7 +162,8 @@ Item {
     property string searchKeyword: ""
     property bool searching: false
     readonly property bool searchMode: searchKeyword.length > 0
-    readonly property int searchViewIndex: root.tabTitles.length
+    // 搜索结果页固定是 StackLayout 的第 7 个子项（6 个 Tab 之后），不随 Tab 增减变化
+    readonly property int searchViewIndex: 6
     // 输入法修复（同浏览器地址栏 addressEditing）：用户一开始手动输入就置位，
     // 任何后台自动同步都不能再写 keyword.text，否则退格/删除时后台把旧词写回，
     // 看起来像「删不掉、还剩字」。提交搜索后复位，才允许外部清空。
@@ -427,7 +428,20 @@ Item {
     readonly property real sideMargin: Math.max(16, Math.min(36, Math.round(root.width * 0.035)))
 
     // MV 做成曲库的第 6 个 Tab：外壳导航仍保持「曲库/播放/账号/设置」4 项不变
-    readonly property var tabTitles: ["我的歌单", "收藏", "播放历史", "播放队列", "发现榜单", "MV"]
+    // Tab 可见列表：「收藏」撤掉入口（StackLayout 子项保留、物理页号不动，
+    // 全文件按物理页号的硬编码引用都不用改）；「我的歌单」为空时「发现榜单」
+    // 提到第 1 位（没歌单时先看到能听的内容），非空则排在第 2 位。
+    // 物理页号：0 我的歌单 / 1 收藏 / 2 播放历史 / 3 播放队列 / 4 发现榜单 / 5 MV
+    readonly property var visibleTabs: {
+        // PlaylistListModel 没有 count 属性，空不空问 ListView（id 前向引用 OK）
+        const chartsFirst = playlistList.count === 0
+        const lead = chartsFirst ? [4, 0] : [0, 4]
+        return lead.concat([2, 3, 5])
+    }
+    readonly property var tabTitles: {
+        const names = ["我的歌单", "收藏", "播放历史", "播放队列", "发现榜单", "MV"]
+        return root.visibleTabs.map(function (p) { return names[p] })
+    }
     readonly property var mvAreas: ["全部", "内地", "港台", "欧美", "日本", "韩国"]
     property string mvArea: "全部"
 
@@ -457,9 +471,8 @@ Item {
         root.openPlaylistTitle = ""
         root.discoveryTitle = ""
         var sid = root.selectedSourceId()
-        if (root.tabIndex === 1)
-            app.loadFavoritesBySource(sid)
-        else if (root.tabIndex === 2)
+        // 收藏 Tab 已下线：收藏的外部歌单直接挂在「我的歌单」里，不再单独拉一份
+        if (root.tabIndex === 2)
             app.loadHistoryBySource(sid)
         else if (root.tabIndex === 4) {
             // 汽水音乐走官方车机版的推荐模式（默认/熟悉/新鲜 + 场景领域）。
@@ -562,8 +575,9 @@ Item {
         app.refreshPlaylists()
         // 公开榜单不依赖登录：先拉一次，未登录且本地没有歌单时默认直接展示这一页
         app.loadDiscovery(root.selectedSourceId())
-        if (app.loggedAccountCount() === 0 && app.playlistCount() === 0)
-            root.tabIndex = 4
+        // 初始页：歌单为空先看发现榜单（visibleTabs 已把它排在第 1 位），
+        // 有歌单落我的歌单。登录与否不再特殊判断——有没有歌单才是用户在意的。
+        root.tabIndex = app.playlistCount() === 0 ? 4 : 0
     }
 
     ColumnLayout {
@@ -1053,7 +1067,7 @@ Item {
                     Repeater {
                         model: root.tabTitles
                         delegate: Rectangle {
-                            property bool active: root.tabIndex === index
+                            property bool active: root.visibleTabs[index] === root.tabIndex
                             width: tabText.implicitWidth + 18
                             height: root.chipH
                             radius: height / 2
@@ -1085,7 +1099,7 @@ Item {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    root.tabIndex = index
+                                    root.tabIndex = root.visibleTabs[index]
                                     // 切 Tab 即退出搜索视图，回到该 Tab 自己的内容
                                     root.exitSearch()
                                     root.reloadSongs()
