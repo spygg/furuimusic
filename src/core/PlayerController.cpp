@@ -785,8 +785,20 @@ void PlayerController::onWatchdog()
         return;
     }
 
+    if (m_stallSince == 0) {
+        m_stallSince = now;
+        // 刚记下停滞时刻，本 ticks 不做结束判定，下一步再看是否真的不动了
+        return;
+    }
+
     // 位置停滞：距结尾 3s 内视为播完，兜底切歌。
     // total<=3000 时 total-3000<=0，pos>=0 恒真会把还没播完的短歌切掉；只在总长 >3s 时判。
+    //
+    // 注意别停住就立刻切：桌面 FFmpeg 后端在最后一段音频还没放完时就把 position
+    // 停在「总长 − 2~3 秒」不动，而且始终不派发 EndOfMedia（实测 41 次结束全靠这里
+    // 兜底）。原来一停滞就 next()，等于每首歌都提前约 2 秒被掐掉尾巴，听感就是
+    // 「没播完就跳了」。这里给 3 秒缓冲：真播完的话 EndOfMedia/停止态会先到，
+    // 后端确实没有更多音频时也只是多等 3 秒，不会再少听尾音。
     if (total > 3000 && pos >= total - 3000) {
         if (m_mode == 2) {
             // 单曲循环：末尾停滞时原地重播，不推进队列
@@ -796,16 +808,13 @@ void PlayerController::onWatchdog()
             m_player->play();
             return;
         }
+        if (now - m_stallSince < 3000)
+            return;
         m_advancing = true;
         m_ended = true;
-        qInfo("看门狗：末尾停滞，兜底下一首：%s（%lld/%lld）",
-              qUtf8Printable(current().title), pos, total);
+        qInfo("看门狗：末尾停滞 %lldms，兜底下一首：%s（%lld/%lld）",
+              now - m_stallSince, qUtf8Printable(current().title), pos, total);
         QTimer::singleShot(0, this, [this] { if (m_advancing) next(); });
-        return;
-    }
-
-    if (m_stallSince == 0) {
-        m_stallSince = now;
         return;
     }
     // 替代音源的实际长度常短于平台元数据（VIP 替代/跨平台匹配到的音源时长不同），

@@ -480,6 +480,11 @@ struct AppController::Impl {
     QSet<QString> preloading;
     quint64 preloadGen = 0;
     bool preloadTriggered = false;
+    // 试听片段判定（平台对 VIP 曲目只下发 60s 试听）：每条新起播的源核对一次
+    // 播放器真实时长与元数据的差距，明显短一截就换源；trialSwitches 防止在
+    // 「几个源都给试听」之间来回打转。
+    bool trialChecked = false;
+    int trialSwitches = 0;
     // 播放失败换源：记录当前正在播的歌，以及已尝试过的源（避免重复/死循环）；
     // inFallback 在换源解析期间置真，换源成功开始播放后清掉，以便本次播放再失败时能试下一源。
     Song currentSong;
@@ -616,6 +621,12 @@ AppController::AppController(QObject *parent)
         if (!d->preloadTriggered && player->position() > 1500) {
             d->preloadTriggered = true;
             QTimer::singleShot(0, this, [this] { preloadNext(); });
+        }
+        // 平台对 VIP 曲目常只下发 60 秒试听：播起来后核对一次真实时长，
+        // 明显短于元数据就判定「这条源只有试听」，换源（优先自定义音源）。
+        if (!d->trialChecked && player->position() > 1500 && player->duration() > 0) {
+            d->trialChecked = true;
+            QTimer::singleShot(0, this, [this] { checkTrialClip(); });
         }
         emit positionChanged();
     });
@@ -1713,6 +1724,8 @@ void AppController::resolveAndPlay(const Song &song)
     d->recoverStage = Impl::RecoverStage::None;   // 新歌重置断流恢复阶梯
     d->recoverPos = 0;
     d->preloadTriggered = false;   // 新歌从 0 开始计时，播起来后再预取下一首
+    d->trialChecked = false;       // 新歌重新核对一次「是否只有试听」
+    d->trialSwitches = 0;
     // 切歌作废在途评论请求；抽屉可保持打开，新歌必须能重新拉第一页
     ++m_commentsGen;
     m_commentsLoading = false;
@@ -1905,6 +1918,7 @@ void AppController::resolveAndPlay(const Song &song)
 void AppController::applyResolveResult(const Song &song, const Playable &p)
 {
     d->lastResolvedUrl = p.url.toString();
+    d->trialChecked = false;       // 换了新源：重新核对是否只有试听
     d->lastPlayableHeaders = p.headers;
     d->pendingEngine = p.engineId;
     d->pendingKey = p.platformKey;
@@ -2096,13 +2110,50 @@ void AppController::onPlayerError(const QString &msg)
     startAlternateFallback(song, failedPos, msg);
 }
 
-void AppController::startAlternateFallback(const Song &song, qint64 failedPos, const QString &msg)
+// 平台（QQ/网易云/酷狗等）对无版权或 VIP 曲目常只下发 60 秒试听，元数据却是整首
+// 时长（实测 QQ「无双」元数据 233s、下发 960887 字节只够 60s）。播起来后拿播放器
+// 的真实时长核对一下：差得离谱就按「这条源只给了试听」处理，换源走自定义音源——
+// 比「放一分钟就被切走」好得多，也解释了用户看到的「没播完就跳」。
+void AppController::checkTrialClip()
+{
+    const Song song = d->currentSong;
+    if (song.title.isEmpty() || d->inFallback) return;
+    // 防止把「切歌瞬间的旧 duration」当成本首：uid 对不上直接放过
+    const Song playing = PlayerController::instance()->current();
+    if (!playing.uid.isEmpty() && !song.uid.isEmpty() && playing.uid != song.uid) return;
+
+    const qint64 expected = song.duration;
+    const qint64 actual = PlayerController::instance()->duration();
+    // 元数据缺失/本身很短的曲目不判；差值不到 30s 或比例不到 30% 的也不判：
+    // 跨源匹配到的替代音源时长本来就常有几秒偏差，不能都当试听
+    if (expected < 60000 || actual <= 0) return;
+    if (expected - actual < 30000 || actual >= expected * 70 / 100) return;
+
+    if (d->trialSwitches >= 2) {
+        Logger::write(QStringLiteral("W"),
+                      QStringLiteral("[试听] 已换 %1 个源仍是试听，放弃继续换：%2 - %3")
+                          .arg(d->trialSwitches).arg(song.title, song.artist));
+        return;
+    }
+    ++d->trialSwitches;
+    Logger::write(QStringLiteral("W"),
+                  QStringLiteral("[试听] 只拿到试听片段，换源：%1 - %2（实际 %3s / 应为 %4s）")
+                      .arg(song.title, song.artist)
+                      .arg(actual / 1000)
+                      .arg(expected / 1000));
+    setStatus(QStringLiteral("该音源只有试听，正在换源…"));
+    // 源本身是通的（也确实是这首歌），只是不给整首：不扣这个源的印象分
+    startAlternateFallback(song, 0, QStringLiteral("音源只返回试听片段"), false);
+}
+
+void AppController::startAlternateFallback(const Song &song, qint64 failedPos, const QString &msg,
+                                           bool penalize)
 {
     // 与 onPlayerError 的曲中断流门槛一致：播放进度 10s 或看门狗停滞标记（量纲不同，
     // 短进度卡死 10s 也应算曲中断流），保证扣分力度判定统一。
     const bool midStream = failedPos >= 10000 || msg.contains(QStringLiteral("播放中断"));
     const QString brief = QStringLiteral("播放失败");
-    if (!d->playingEngine.isEmpty()) {
+    if (penalize && !d->playingEngine.isEmpty()) {
         // 直链由「脚本 × 平台」提供：重度扣分并记本首坏候选，让换源优先选别的
         ScriptSourceManager::instance()->reportResult(
             d->playingEngine, d->playingKey, false, midStream ? -8 : -4);
@@ -2114,7 +2165,7 @@ void AppController::startAlternateFallback(const Song &song, qint64 failedPos, c
         qWarning().noquote() << QStringLiteral("[换源] 直链播不出来%1，扣分：%2 [%3]")
                                     .arg(midStream ? QStringLiteral("（曲中断流）") : QString())
                                     .arg(d->playingEngine, d->playingKey);
-    } else if (!d->playingProviderSource.isEmpty()
+    } else if (penalize && !d->playingProviderSource.isEmpty()
                && d->playingProviderSource != QLatin1String("custom")) {
         if (midStream)
             SourceManager::instance()->penalizeSource(d->playingProviderSource);
@@ -2153,6 +2204,7 @@ void AppController::startAlternateFallback(const Song &song, qint64 failedPos, c
                 d->playingProviderSource = r.engineId.isEmpty()
                         ? (r.source.isEmpty() ? song.source : r.source) : QString();
                 d->inFallback = false;
+                d->trialChecked = false;   // 新源起播后重新核对是否只有试听
                 PlayerController::instance()->playUrl(r.url, r.headers, failedPos);
                 Library::instance()->addHistory(song);
                 if (!song.uid.isEmpty() && Library::instance()->isFavorite(song.uid))
