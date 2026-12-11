@@ -1239,6 +1239,8 @@ Item {
 
                 CheckBox {
                     id: fbLogCheck
+                    // 日志是定位问题最直接的线索，默认勾上，用户不想带可以手动去掉
+                    checked: true
                     text: "附带最近日志（用于定位问题）"
                     font.pixelSize: theme.fontSm
                     contentItem: Text {
