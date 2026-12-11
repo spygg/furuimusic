@@ -609,9 +609,25 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
                                  static_cast<qreal>(window->safeAreaMargins().bottom()));
 #endif
             qreal missingBottom = ai.bottom - qtInsetBottom;
-            // 真正溢出屏幕外的那一截：表面被下移、窗口高度却没变，内容探出屏幕底。
-            // 这部分与系统栏无关，任何时候都要收回来。
-            const qreal overflowBottom = qMax(0.0, surfaceBottom - screenH);
+            // 真正溢出「屏幕可用底部」的那一截：表面被下移、窗口高度却没变，内容探出去。
+            // 基准必须是「屏幕高 − 底部系统栏」而不是屏幕高本身：
+            //   车机「启动即处于分屏」时 ROM 给的窗口是 635x660（=可用区高），同时表面
+            //   又被下移了一个状态栏（srf y=32），表面底边 = 32+660 = 692；屏幕高 720，
+            //   旧算法 692-720<0 算出溢出 0，实际底部 32dp 埋在 dock(60dp) 里，
+            //   播放控件就贴着 dock 顶边（2026-12-11 车机实拍 + 日志）。
+            //   改用 720-60=660 作基准：692-660=32，正好是要收回的那一截；
+            //   而横屏/正常分屏的窗口高 628、表面底边 660，与可用底边相等 → 仍是 0。
+            // osBottom 未知（桌面/首次 JNI 未就绪）时退回只收「真出屏幕」的那部分。
+            const qreal osBottomSafe = qMax(0.0, static_cast<qreal>(m_lastOsBottom));
+            const qreal usableBottom = qMax(0.0, static_cast<qreal>(screenH) - osBottomSafe);
+            const qreal rawOverflow = qMax(0.0, surfaceBottom - usableBottom);
+            // 上限钳到一条系统栏：启动瞬间 ROM 常先给一个比屏幕还高的窗口
+            // （420x780），此时 rawOverflow 会到 60~120，钳住才不会让整页猛跳。
+            // osBottom 未知（桌面 / JNI 未就绪）时只收「真出屏幕」的那部分。
+            const qreal overflowBottom =
+                    osBottomSafe > 0.5
+                        ? qMin(rawOverflow, osBottomSafe)
+                        : qMax(0.0, surfaceBottom - static_cast<qreal>(screenH));
             // ---- 分屏 / 多窗口：只按溢出补，绝不按 ai.bottom 补 ----
             // Android 多窗口下窗口由系统摆放，系统保证应用内容不被自己的系统栏盖住；
             // 但车机 ROM（比亚迪 HC-7924190AC 实测 Android 10）分屏后仍把底部 dock
@@ -731,18 +747,21 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
         m_lastMulti = int(multiWin);
         const QRect mScr = window->screen() ? window->screen()->geometry() : QRect();
         const QRect mAv = window->screen() ? window->screen()->availableGeometry() : QRect();
-        // 「表面真实底边」溢出屏幕多少：分屏后整页上移如果是这个数在变，
-        // 说明是 ROM 把表面挪了，而不是差额算法多补了边距。
+        // 「表面真实底边」相对「屏幕可用底边（屏高 − 底部系统栏）」溢出多少：
+        // 分屏后整页上移/被遮挡如果这个数在变，说明是 ROM 把表面挪了，
+        // 而不是差额算法多补了边距。基准与 refreshInsets 里 b 的算法保持一致，
+        // 否则日志会自相矛盾（value=0 但 b=32）。
         const qreal mSurfaceBottom = static_cast<qreal>(window->y()) + m_surfaceOffsetTop
                                      + window->height();
-        const qreal mOverflow = qMax(0.0, mSurfaceBottom
-                                              - static_cast<qreal>(mScr.height()));
+        const qreal mUsableBottom = static_cast<qreal>(mScr.height())
+                                    - qMax(0.0, static_cast<qreal>(m_lastOsBottom));
+        const qreal mOverflow = qMax(0.0, mSurfaceBottom - mUsableBottom);
         qInfo("[UI] 分屏切换 multi=%d win=%dx%d@%d,%d scr=%dx%d avail=%dx%d@%d,%d "
-              "srf=%.0f/%.0f value=%.0f/%.0f os=%d/%d/%d/%d safe=%.0f/%.0f/%.0f -> %d,%d,%d,%d",
+              "srf=%.0f/%.0f ovf=%.0f/srfB=%.0f/ub=%.0f os=%d/%d/%d/%d safe=%.0f/%.0f/%.0f -> %d,%d,%d,%d",
               int(multiWin), window->width(), window->height(),
               window->x(), window->y(), mScr.width(), mScr.height(),
               mAv.width(), mAv.height(), mAv.x(), mAv.y(),
-              m_surfaceOffsetTop, m_surfaceOffsetLeft, mOverflow, mSurfaceBottom,
+              m_surfaceOffsetTop, m_surfaceOffsetLeft, mOverflow, mSurfaceBottom, mUsableBottom,
               int(m_lastOsLeft), int(m_lastOsTop), int(m_lastOsRight), int(m_lastOsBottom),
               m_lastSafeTop, m_lastSafeLeft, m_lastSafeRight,
               int(l), int(t), int(r), int(b));
@@ -826,13 +845,18 @@ void PlatformAdapter::refreshInsets(QQuickWindow *window)
         const QRect iAv = window && window->screen() ? window->screen()->availableGeometry()
                                                      : QRect();
         const int ignoreB = Settings::boolean(QStringLiteral("ignoreBottomInset"), false) ? 1 : 0;
+        // ub = 屏幕可用底边（屏高 − 底部系统栏）：b 的溢出判据就是拿表面底边和它比，
+        // 排查「底部被 dock 遮挡」时先看这一对（srfB 在分屏切换行里）。
+        const qreal iUb = static_cast<qreal>(iScr.height())
+                          - qMax(0.0, static_cast<qreal>(m_lastOsBottom));
         qInfo("[UI] insets: win=%dx%d at %d,%d scr=%dx%d avail=%dx%d@%d,%d "
-              "os=%d,%d,%d,%d safeT/L/R=%.0f/%.0f/%.0f ime=%d src=%s srf=%.0f/%.0f "
+              "os=%d,%d,%d,%d ub=%.0f safeT/L/R=%.0f/%.0f/%.0f ime=%d src=%s srf=%.0f/%.0f "
               "multi=%d ignoreB=%d -> %d,%d,%d,%d",
               window ? int(window->width()) : -1, window ? int(window->height()) : -1,
               window ? window->x() : -1, window ? int(window->y()) : -1,
               iScr.width(), iScr.height(), iAv.width(), iAv.height(), iAv.x(), iAv.y(),
               int(m_lastOsLeft), int(m_lastOsTop), int(m_lastOsRight), int(m_lastOsBottom),
+              iUb,
               m_lastSafeTop, m_lastSafeLeft, m_lastSafeRight,
               int(imeVisible),
               fromPlatform ? "os" : "fallback",
