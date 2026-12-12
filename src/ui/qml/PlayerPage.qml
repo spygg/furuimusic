@@ -91,6 +91,32 @@ Item {
                                         : "qrc:/qml/art/default_cover.jpg"
     readonly property bool hasSong: app.currentTitle.length > 0
 
+    // ---- 横向滑动手势：左滑下一首 / 右滑上一首 ----
+    // 起点必须区分：Android 手势导航在屏幕左右边缘保留了一段「返回」手势区，
+    // 从那里开始横滑会出现系统橡皮筋反馈并被判定为返回上一步（回曲库）。
+    // 应用侧如果把这段也解释成切歌，就会「既切歌又返回」，所以边缘起手的横滑一律不响应。
+    // 边缘宽度与判定方式参照 reference/furuireader 的 ReaderPage（16~24dp、随宽度 6% 浮动）。
+    readonly property real systemEdgeWidth: Qt.platform.os === "android"
+                                            ? Math.min(24, Math.max(16, root.width * 0.06))
+                                            : 0
+    // 横滑触发距离：旧版是 min(80, 宽 18%)，沿用；纵向分量必须明显小于横向才算横滑
+    readonly property real swipeThreshold: Math.min(80, root.width * 0.18)
+    // sceneX 用 MouseArea.mapToItem(null, mouse.x, 0).x 取（各页布局偏移不同，
+    // 不能直接用控件内坐标判边缘）
+    function startsInSystemEdge(sceneX) {
+        if (root.systemEdgeWidth <= 0) return false
+        const gx = root.mapFromItem(null, sceneX, 0).x
+        return gx <= root.systemEdgeWidth || gx >= root.width - root.systemEdgeWidth
+    }
+    // 左滑（dx < 0）下一首，右滑上一首
+    function swipeTrack(dx) {
+        // 手势是"看不见的交互"，车机现场出问题时只能靠日志判断是没识别到、
+        // 还是识别到了但切歌被忽略 —— 与其它界面日志统一带 [UI] 前缀
+        console.info("[UI] 手势 " + (dx < 0 ? "左滑 → 下一首" : "右滑 → 上一首"))
+        if (dx < 0) app.next()
+        else app.previous()
+    }
+
     // ---- 进场：只让封面「弹」一下 ----
     // 刻意不用「整页从 opacity 0 淡入」：一旦动画被打断（离屏截图、窗口刚显示等场景），
     // 整页会永久停在 0 而变成空白。这里只动封面缩放，最坏情况也只是小 3%，不会白屏。
@@ -580,20 +606,29 @@ Item {
                             height: compactCoverPage.coverSide
                             Loader { anchors.fill: parent; sourceComponent: coverComp }
                         }
-                        // 封面区：点一下切到歌词页；横向左/右滑都 = 返回上一页
-                        // （右滑是 Android 后退手势习惯，左滑保留旧习惯，两个方向都能退）。
+                        // 封面区：点一下切到歌词页；横向左滑下一首、右滑上一首。
+                        // 边缘起手（系统返回手势的橡皮筋区）不切歌，交给系统返回 → 曲库。
                         // 用 MouseArea 手算位移（Qt6 上 DragHandler 会导致 surface
                         // 提交卡死整页白屏，实测），不依赖 PointerHandler。
                         // 注意 MouseArea 拖拽松手仍会派发 clicked：任何方向位移
                         // 超出点击容差都要先置 swiped，否则左右滑都会误触切页。
                         MouseArea {
+                            id: compactCoverGesture
                             anchors.fill: parent
                             z: 2
                             property real pressX: 0
                             property real pressY: 0
                             property bool swiped: false
+                            // 起点落在系统边缘返回区；本次手势已切过歌（一次拖动只切一首）
+                            property bool fromEdge: false
+                            property bool acted: false
                             onPressed: function (mouse) {
-                                pressX = mouse.x; pressY = mouse.y; swiped = false
+                                pressX = mouse.x
+                                pressY = mouse.y
+                                swiped = false
+                                acted = false
+                                fromEdge = root.startsInSystemEdge(
+                                               compactCoverGesture.mapToItem(null, mouse.x, 0).x)
                             }
                             onPositionChanged: function (mouse) {
                                 if (!pressed) return
@@ -601,13 +636,29 @@ Item {
                                 const dy = mouse.y - pressY
                                 if (Math.abs(dx) > 24 || Math.abs(dy) > 24)
                                     swiped = true
-                                if (Math.abs(dx) > Math.min(80, root.width * 0.18)
-                                        && Math.abs(dx) > Math.abs(dy) * 1.2)
-                                    root.requestClose()
+                                if (fromEdge) {
+                                    // 系统返回手势接管：应用侧不切歌，只留一行现场日志
+                                    if (!acted && Math.abs(dx) > root.swipeThreshold) {
+                                        acted = true
+                                        console.info("[UI] 手势 起点在系统边缘 → 交给系统返回")
+                                    }
+                                    return
+                                }
+                                if (!acted && Math.abs(dx) > root.swipeThreshold
+                                        && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                                    acted = true
+                                    root.swipeTrack(dx)
+                                }
                             }
                             onClicked: {
-                                if (!swiped)
+                                if (!swiped && !fromEdge)
                                     pager.setCurrentIndex(1)
+                            }
+                            // 系统返回手势接管时会发 canceled 而不是 released：
+                            // 必须清掉按下态，否则下一次点击/滑动会被残留状态带偏
+                            onCanceled: {
+                                swiped = true
+                                acted = true
                             }
                         }
                         // 封面下方歌词速览：跟随播放进度显示「上一句 / 当前句 / 下一句」三行。
@@ -686,17 +737,26 @@ Item {
                             anchors.fill: parent
                             sourceComponent: lyricComp
                         }
-                        // 歌词页空白：点一下回封面；横向左/右滑都 = 返回上一页。
+                        // 歌词页空白：点一下回封面；横向左滑下一首、右滑上一首，
+                        // 边缘起手交给系统返回（→ 曲库）。
                         // z 更低，纵向滚动仍由上层 ListView 处理。
                         // 任何方向位移超出点击容差先置 swiped，抑制松手误触点击。
                         MouseArea {
+                            id: compactLyricGesture
                             anchors.fill: parent
                             z: -1
                             property real pressX: 0
                             property real pressY: 0
                             property bool swiped: false
+                            property bool fromEdge: false
+                            property bool acted: false
                             onPressed: function (mouse) {
-                                pressX = mouse.x; pressY = mouse.y; swiped = false
+                                pressX = mouse.x
+                                pressY = mouse.y
+                                swiped = false
+                                acted = false
+                                fromEdge = root.startsInSystemEdge(
+                                               compactLyricGesture.mapToItem(null, mouse.x, 0).x)
                             }
                             onPositionChanged: function (mouse) {
                                 if (!pressed) return
@@ -704,14 +764,27 @@ Item {
                                 const dy = mouse.y - pressY
                                 if (Math.abs(dx) > 24 || Math.abs(dy) > 24)
                                     swiped = true
-                                if (Math.abs(dx) > Math.min(80, root.width * 0.18)
+                                if (fromEdge) {
+                                    // 系统返回手势接管：应用侧不切歌，只留一行现场日志
+                                    if (!acted && Math.abs(dx) > root.swipeThreshold) {
+                                        acted = true
+                                        console.info("[UI] 手势 起点在系统边缘 → 交给系统返回")
+                                    }
+                                    return
+                                }
+                                if (!acted && Math.abs(dx) > root.swipeThreshold
                                         && Math.abs(dx) > Math.abs(dy) * 1.2) {
-                                    root.requestClose()
+                                    acted = true
+                                    root.swipeTrack(dx)
                                 }
                             }
                             onClicked: {
-                                if (!swiped)
+                                if (!swiped && !fromEdge)
                                     pager.setCurrentIndex(0)
+                            }
+                            onCanceled: {
+                                swiped = true
+                                acted = true
                             }
                         }
                     }
@@ -945,6 +1018,56 @@ Item {
                 hoverEnabled: true
                 // 封面只是展示，不再是可点击控件：去掉 onClicked 与手型光标，
                 // 播放/暂停交给控件行的主按钮。保留 hover 仅为封面微缩放的视觉反馈。
+                // 横向手势：宽屏版式下封面是最大的空白区，左滑下一首、右滑上一首；
+                // 边缘起手交给系统返回（→ 曲库）。单栏版式里这一层被整页手势盖住，
+                // 不会重复触发。
+                property real pressX: 0
+                property real pressY: 0
+                property real pressContentY: 0
+                property bool fromEdge: false
+                property bool acted: false
+                // 宽屏左列本身是可滚动 Flickable：不 preventStealing 的话，
+                // 只要内容超出高度，Flickable 会在 10dp 左右就把拖动抢走（发 canceled），
+                // 手势永远到不了 80dp 的切歌阈值 —— 真机上表现为「封面怎么滑都不切歌」。
+                // 这里自己接管纵向滚动，横滑才留给切歌。
+                preventStealing: true
+                onPressed: function (mouse) {
+                    pressX = mouse.x
+                    pressY = mouse.y
+                    pressContentY = leftFlick.contentY
+                    acted = false
+                    fromEdge = root.startsInSystemEdge(
+                                   coverHover.mapToItem(null, mouse.x, 0).x)
+                }
+                onPositionChanged: function (mouse) {
+                    if (!pressed) return
+                    const dx = mouse.x - pressX
+                    const dy = mouse.y - pressY
+                    // 纵向为主：按手指位移滚动左列（放不下时才有效果）
+                    if (root.wide && Math.abs(dy) > Math.abs(dx) * 1.2) {
+                        const maxY = Math.max(0, leftFlick.contentHeight - leftFlick.height)
+                        if (maxY > 0) {
+                            leftFlick.contentY = Math.max(0, Math.min(pressContentY - dy, maxY))
+                            acted = true
+                        }
+                        return
+                    }
+                    if (fromEdge) {
+                        // 系统返回手势接管：应用侧不切歌，只留一行现场日志
+                        if (!acted && Math.abs(dx) > root.swipeThreshold) {
+                            acted = true
+                            console.info("[UI] 手势 起点在系统边缘 → 交给系统返回")
+                        }
+                        return
+                    }
+                    if (!acted && Math.abs(dx) > root.swipeThreshold
+                            && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                        acted = true
+                        root.swipeTrack(dx)
+                    }
+                }
+                // 系统返回手势接管时会来 canceled
+                onCanceled: acted = true
             }
         }
     }
@@ -1524,24 +1647,41 @@ Item {
                         }
 
                         // 单击歌词行：切回封面页（不再点行跳进度，打断播放体验差）。
-                        // 纵向拖动由上层 ListView 接管滚动；横向左/右滑 = 返回上一页
-                        //（行铺满整页，横滑手势必须在这里处理，空白区那层 z:-1 收不到）。
+                        // 纵向拖动由上层 ListView 接管滚动；横向左滑下一首、右滑上一首，
+                        // 边缘起手交给系统返回（→ 曲库）。
+                        //（行铺满整页宽，横滑手势必须在这里处理，空白区那层 z:-1 收不到）。
                         MouseArea {
+                            id: wideLyricGesture
                             z: 2
                             anchors.fill: parent
                             property real pressX: -1
                             property real pressY: -1
+                            property bool fromEdge: false
+                            property bool acted: false
                             onPressed: function (mouse) {
-                                pressX = mouse.x; pressY = mouse.y
+                                pressX = mouse.x
+                                pressY = mouse.y
+                                acted = false
+                                fromEdge = root.startsInSystemEdge(
+                                               wideLyricGesture.mapToItem(null, mouse.x, 0).x)
                             }
                             onPositionChanged: function (mouse) {
                                 if (pressX < 0) return
                                 const dx = mouse.x - pressX
                                 const dy = mouse.y - pressY
-                                if (Math.abs(dx) > Math.min(80, root.width * 0.18)
+                                if (fromEdge) {
+                                    // 系统返回手势接管：应用侧不切歌，只留一行现场日志
+                                    if (!acted && Math.abs(dx) > root.swipeThreshold) {
+                                        acted = true
+                                        console.info("[UI] 手势 起点在系统边缘 → 交给系统返回")
+                                    }
+                                    return
+                                }
+                                if (!acted && Math.abs(dx) > root.swipeThreshold
                                         && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                                    acted = true
                                     pressX = -1   // 防止一次拖动重复触发
-                                    root.requestClose()
+                                    root.swipeTrack(dx)
                                 }
                             }
                             onReleased: {
@@ -1552,6 +1692,10 @@ Item {
                                     return
                                 pressX = -1
                                 pager.setCurrentIndex(0)
+                            }
+                            onCanceled: {
+                                pressX = -1
+                                acted = true
                             }
                         }
                     }
