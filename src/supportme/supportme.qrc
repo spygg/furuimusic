@@ -2,5 +2,11 @@
     <qresource prefix="/support">
         <file alias="wechatpay.jpg">wechatpay.jpg</file>
         <file alias="aipay.jpg">aipay.jpg</file>
+        <!-- 只裁出二维码本体的方图（900x900，静区完整、实测可解码）。
+             原图带「推荐使用…」标题条，两张图版式差异大，同尺寸显示时
+             微信码只有 90px、支付宝 139px；改用方图 + QML 品牌条，
+             两张卡片才能完全一致。 -->
+        <file alias="wechatpay_qr.jpg">wechatpay_qr.jpg</file>
+        <file alias="aipay_qr.jpg">aipay_qr.jpg</file>
     </qresource>
 </RCC>

@@ -18,6 +18,7 @@
         <file alias="MvMedia5Ffmpeg.qml">qml/MvMedia5Ffmpeg.qml</file>
         <file alias="MvMedia6.qml">qml/MvMedia6.qml</file>
         <file alias="SettingsPage.qml">qml/SettingsPage.qml</file>
+        <file alias="QrZoomLayer.qml">qml/QrZoomLayer.qml</file>
         <file alias="PlayBar.qml">qml/PlayBar.qml</file>
         <file alias="QueueDrawer.qml">qml/QueueDrawer.qml</file>
         <file alias="CommentDrawer.qml">qml/CommentDrawer.qml</file>

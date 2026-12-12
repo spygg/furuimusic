@@ -13,6 +13,10 @@ ApplicationWindow {
     minimumHeight: platform.minimumWindowHeight
     title: app.appName + (platform.isMobile ? "" : " - " + platform.platformName)
 
+    // 全屏收款码层：设置页用 Window.window.qrZoom 取到它。
+    // 挂窗口根而不是放在设置页里，是为了把左侧导航栏和底部播放栏一起盖住。
+    property alias qrZoom: qrZoomItem
+
     // 桌面端去掉系统边框，标题栏与拉伸热区由 QML 自绘；移动端保持系统窗口
     flags: platform.framelessSupported
            ? (Qt.Window | Qt.FramelessWindowHint)
@@ -706,6 +710,15 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Math.round(theme.spaceLg * 5)
         z: 10000
+    }
+
+    // 全屏收款码查看层（设置 → 支持开发者 → 点收款码）。
+    // 必须留在窗口根：它是唯一能盖住左侧导航栏与底部播放栏的位置，
+    // 只盖内容区会形成「半屏黑、半屏亮」的割裂观感。
+    QrZoomLayer {
+        id: qrZoomItem
+        anchors.fill: parent
+        z: 11000
     }
 
     // 首次运行许可协议（参照 lx-music-mobile 的 PactModal）：

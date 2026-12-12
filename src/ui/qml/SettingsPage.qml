@@ -4,6 +4,8 @@ import QtQuick.Layouts 1.15
 // FileDialog：Qt6 在 Android/Windows/macOS 是原生选择器；Qt5.15 兼容层用
 // QtQuick.Dialogs 1.x（fileUrl/fileUrls），onAccepted 里已做两套 API 兼容
 import QtQuick.Dialogs
+// Window.window：收款码全屏层挂在窗口根，页面靠它取到（页面自身只占内容区）
+import QtQuick.Window 2.15
 
 Item {
     id: root
@@ -1304,6 +1306,7 @@ Item {
     // 支持开发者弹层：微信 / 支付宝收款码并排展示。
     // 只允许点「下次再说」关闭：收款码在车机/平板上很容易被误触，
     // 以前点空白处就消失，用户还没来得及扫码页面就没了。
+    // 点收款码本身可全屏放大（参照福瑞阅读 SupportMePage 的 zoom 层）。
     Rectangle {
         id: supportOverlay
         objectName: "supportOverlay"
@@ -1314,24 +1317,41 @@ Item {
         opacity: show ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 150 } }
         property bool show: false
+
+        function openZoom(src, barColor, barLabel) {
+            // 全屏层在窗口根（Main.qml 的 qrZoom），不在本页内——
+            // 本页只占内容区，在这里铺遮罩会把左侧导航栏与底栏亮在一边。
+            const w = root.Window.window
+            if (w && w.qrZoom) {
+                w.qrZoom.open(src, barColor, barLabel)
+                return
+            }
+            console.warn("[UI] 收款码全屏层不可用：窗口未就绪")
+        }
+        onShowChanged: if (!show && root.Window.window && root.Window.window.qrZoom)
+                            root.Window.window.qrZoom.close()
+
         // 只吃掉空白处的点击、拦穿透，不再关闭弹层
         MouseArea { anchors.fill: parent }
 
         Rectangle {
             anchors.centerIn: parent
-            width: Math.min(parent.width - 32, 520)
-            height: Math.min(parent.height - 40, 640)
+            width: Math.min(parent.width - 32, 580)
+            // 高度跟着内容走：卡片尺寸由列宽决定，不会被拉出一大片留白
+            height: Math.min(parent.height - 40, supportCol.implicitHeight + 40)
             radius: theme.radiusLg
             color: cCard
 
             ColumnLayout {
+                id: supportCol
                 anchors.fill: parent
                 anchors.margins: 20
                 spacing: 12
 
                 Text {
                     Layout.fillWidth: true
-                    text: "请作者喝杯咖啡 ☕"
+                    // 不带 ☕：Qt 在 Windows/车机上没装 emoji 字体，会渲染成方块
+                    text: "请作者喝杯咖啡"
                     color: cText
                     font.pixelSize: 18
                     font.bold: true
@@ -1339,7 +1359,7 @@ Item {
                 }
                 Text {
                     Layout.fillWidth: true
-                    text: "本软件完全免费、无广告。如果它帮到了你，\n欢迎请作者喝杯咖啡——你的支持是持续更新的动力。"
+                    text: "本软件完全免费、无广告。如果它帮到了你，\n欢迎请作者喝杯咖啡——点击收款码可全屏放大。"
                     color: cSub
                     font.pixelSize: theme.fontSm
                     wrapMode: Text.Wrap
@@ -1351,51 +1371,105 @@ Item {
                     Layout.fillHeight: true
                     spacing: 16
 
-                    ColumnLayout {
+                    // 收款码卡片：方形二维码 + 底部品牌条（品牌色 + 文案）。
+                    // 两张卡片用同一套锚点和高度规则，宽高必然一致——
+                    // 原来直接用原图，原图版式不同（微信码只占图宽 43%、支付宝 56%，
+                    // 且一个底部是白底黑字、一个蓝底白字），同尺寸显示时必然一大一小。
+                    Rectangle {
                         Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        spacing: 6
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitHeight: wechatQrImg.height + 62   // 上 10 + 间距 8 + 条 34 + 下 10
+                        radius: 10
+                        color: "#ffffff"
+                        border.width: 1
+                        border.color: cLine
+
+                        Image {
+                            id: wechatQrImg
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 10
+                            height: width
+                            source: "qrc:/support/wechatpay_qr.jpg"
+                            fillMode: Image.PreserveAspectFit
+                            // 收款码本身带彩色 logo，插值过高会把码糊掉
+                            mipmap: false
+                            smooth: true
+                            asynchronous: true
+                        }
                         Rectangle {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: 8
-                            color: "#ffffff"
-                            clip: true
-                            Image {
-                                anchors.fill: parent
-                                anchors.margins: 6
-                                source: "qrc:/support/wechatpay.jpg"
-                                fillMode: Image.PreserveAspectFit
-                                // 收款码本身带彩色 logo，插值过高会把码糊掉
-                                mipmap: false
-                                smooth: true
-                                asynchronous: true
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: wechatQrImg.bottom
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            anchors.topMargin: 8
+                            height: 34
+                            radius: 6
+                            color: "#07C160"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "微信支付"
+                                color: "#ffffff"
+                                font.pixelSize: theme.fontSm
+                                font.bold: true
                             }
                         }
-                        Text { Layout.fillWidth: true; text: "微信支付"; color: cText; font.pixelSize: theme.fontSm; horizontalAlignment: Text.AlignHCenter }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: supportOverlay.openZoom(
+                                           "qrc:/support/wechatpay_qr.jpg",
+                                           "#07C160", "微信支付")
+                        }
                     }
 
-                    ColumnLayout {
+                    Rectangle {
                         Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        spacing: 6
+                        Layout.alignment: Qt.AlignVCenter
+                        implicitHeight: alipayQrImg.height + 62
+                        radius: 10
+                        color: "#ffffff"
+                        border.width: 1
+                        border.color: cLine
+
+                        Image {
+                            id: alipayQrImg
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 10
+                            height: width
+                            source: "qrc:/support/aipay_qr.jpg"
+                            fillMode: Image.PreserveAspectFit
+                            mipmap: false
+                            smooth: true
+                            asynchronous: true
+                        }
                         Rectangle {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: 8
-                            color: "#ffffff"
-                            clip: true
-                            Image {
-                                anchors.fill: parent
-                                anchors.margins: 6
-                                source: "qrc:/support/aipay.jpg"
-                                fillMode: Image.PreserveAspectFit
-                                mipmap: false
-                                smooth: true
-                                asynchronous: true
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: alipayQrImg.bottom
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            anchors.topMargin: 8
+                            height: 34
+                            radius: 6
+                            color: "#1677FF"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "打开支付宝 · 扫一扫"
+                                color: "#ffffff"
+                                font.pixelSize: theme.fontSm
+                                font.bold: true
                             }
                         }
-                        Text { Layout.fillWidth: true; text: "支付宝"; color: cText; font.pixelSize: theme.fontSm; horizontalAlignment: Text.AlignHCenter }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: supportOverlay.openZoom(
+                                           "qrc:/support/aipay_qr.jpg",
+                                           "#1677FF", "打开支付宝 · 扫一扫")
+                        }
                     }
                 }
 
