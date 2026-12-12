@@ -1,7 +1,11 @@
 {
-  "version": "1.4.72",
-  "desc": "修复\n- 车机/平板「分屏状态下直接启动」时底部被系统 dock 遮挡：可用底边改为「屏高 − 系统栏」判定，表面真实越界多少就收多少，设置页迷你条、播放页控件行不再贴底/被压\n- 退出分屏恢复横屏后残留的旧安全区一并清零，不再需要重启\n- 自动检查更新不再强行弹出更新说明盖住设置页，改为一条提示；要更新时进「设置 → 检查更新」查看\n- 支持开发者弹层不再点空白就关闭，只有「下次再说」能关，避免车机/平板误触后收款码直接消失\n\n改进\n- 移除设置页「忽略底部安全区」手动开关：底部安全区完全由 app 自动判断（系统栏让位 / 表面真实越界 / 可用区让出三种情况分别计算），不再需要人工试\n- 更新提示到达时不再打断正在进行的操作，仅在顶部弹出提示条",
+  "version": "1.4.73",
+  "desc": "新增\n- 播放页横滑切歌：封面区域左滑下一首、右滑上一首，一次拖动只切一首；起点落在系统边缘返回区（手势导航边缘 16~24dp）时应用不抢，交给系统返回回曲库——不再一滑既切歌又返回\n- 开发者收款码点击全屏：设置页「支持开发者」里两张码点一下即整屏放大，带「微信支付」「打开支付宝扫一扫」品牌色提示条，递手机给作者扫码更方便\n\n修复\n- 播放页按返回键、从屏幕边缘右滑毫无反应：窗口层与外壳两条返回通道各调一次浏览器后退，150ms 去抖把第二次当成同一次按键直接吞掉，整次返回变空操作；现在窗口层调用跳过这一步，只有浏览器自己的后退仍去抖，首页也能正常退回后台\n- 两张收款码在弹层里大小差 1.5 倍：原图二维码占比不同导致显示尺寸不一致，改为按方形卡片裁切统一尺寸\n- 全屏看收款码时按返回键连页面一起退：全屏层自己吃掉返回键，只关码不退页\n\n改进\n- 收款码全屏层挂到窗口根节点：原先挂在设置页内部，铺不满整屏、只压暗半边，深黑边很难看；现在整窗居中、背景柔和压暗，矮屏也不会顶到播放条\n- 横滑切歌与边缘忽略都写 [UI] 日志，车机现场可凭日志判断是没识别还是被忽略",
   "history": [
+    {
+      "version": "1.4.72",
+      "desc": "修复\n- 车机/平板「分屏状态下直接启动」时底部被系统 dock 遮挡：可用底边改为「屏高 − 系统栏」判定，表面真实越界多少就收多少，设置页迷你条、播放页控件行不再贴底/被压\n- 退出分屏恢复横屏后残留的旧安全区一并清零，不再需要重启\n- 自动检查更新不再强行弹出更新说明盖住设置页，改为一条提示；要更新时进「设置 → 检查更新」查看\n- 支持开发者弹层不再点空白就关闭，只有「下次再说」能关，避免车机/平板误触后收款码直接消失\n\n改进\n- 移除设置页「忽略底部安全区」手动开关：底部安全区完全由 app 自动判断（系统栏让位 / 表面真实越界 / 可用区让出三种情况分别计算），不再需要人工试\n- 更新提示到达时不再打断正在进行的操作，仅在顶部弹出提示条"
+    },
     {
       "version": "1.4.71",
       "desc": "新增\n- 下一首预缓存：上一首播稳后把下一首整首下到本地，切歌直接本地起播，不再等取链、也不怕直链过期\n- 平台只给试听片段时自动换整首：腾讯曲目先用 vkeys 免费直链换 M800/M500 整首，拿不到再换源\n\n改进\n- 播放到结尾不再提前 2~3 秒切歌：尾部给 3 秒缓冲，等最后一段音频真正播完（原先每首都少听约 2 秒尾巴）"
@@ -292,12 +296,12 @@
     }
   ],
   "downloads": {
-    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.72/FuruiMusic-windows-x64.zip",
-    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.72/FuruiMusic-linux-x86_64.AppImage",
-    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.72/FuruiMusic-macos-x86_64.zip",
-    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.72/FuruiMusic-android-arm64-v8a.apk",
-    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.72/FuruiMusic-android-arm64-v8a-signed.apk",
-    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.72/FuruiMusic-carcompat-netease-arm64-v8a.apk",
-    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.72/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
+    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.73/FuruiMusic-windows-x64.zip",
+    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.73/FuruiMusic-linux-x86_64.AppImage",
+    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.73/FuruiMusic-macos-x86_64.zip",
+    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.73/FuruiMusic-android-arm64-v8a.apk",
+    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.73/FuruiMusic-android-arm64-v8a-signed.apk",
+    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.73/FuruiMusic-carcompat-netease-arm64-v8a.apk",
+    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.73/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
   }
 }
