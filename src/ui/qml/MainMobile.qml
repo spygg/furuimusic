@@ -43,8 +43,14 @@ Item {
     property var browserBack: function() { return false }
     // 由 Main.qml 注入：分屏/多窗口时保持竖屏那套底部标签栏布局
     property bool inMultiWindow: false
-    function handleBack() {
-        if (browserBack()) {
+    // skipBrowser：窗口层的两条返回通道（Keys / onClosing）已经先调过一次
+    // Main.handleBrowserBack()（内含 150ms 去抖，用来吞掉同一次按键的第二条通道）。
+    // 外壳若再调一次，会落在去抖窗口里被判成「第二条通道」直接返回 true ——
+    // 整次返回就变成空操作（真机上表现：按返回键/边缘滑动毫无反应）。
+    // 所以窗口层调 handleBack 时传 true，跳过这一步；外壳自己的 Keys 通道
+    // 从焦点链直接进来时仍走完整的浏览器后退。
+    function handleBack(skipBrowser) {
+        if (!skipBrowser && browserBack()) {
             return true
         }
         if (queueOpen) {

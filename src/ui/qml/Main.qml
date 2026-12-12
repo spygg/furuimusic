@@ -135,7 +135,9 @@ ApplicationWindow {
         close.accepted = false
         if (win.handleBrowserBack()) return
         const item = shell.item
-        const handled = item && item.handleBack && item.handleBack()
+        // 传 true：浏览器后退上面已经跑过（含去抖），外壳不要再跑一次，
+        // 否则会被 150ms 去抖当成同一次按键的第二条通道直接吞掉。
+        const handled = item && item.handleBack && item.handleBack(true)
         if (!handled)
             app.backgroundApp()
     }
@@ -339,11 +341,11 @@ ApplicationWindow {
                     return
                 }
                 const item = shell.item
+                // 传 true：浏览器后退上面已经跑过（含去抖），外壳跳过这一步。
                 // 关键：Android 上必须无条件 accept 返回键。若 handleBack() 返回 false
-                // （例如桌面壳已在首页）却又不 accept，事件会落到 Qt Android 默认处理
-                // → finish() 直接杀进程。这就是全面屏手势偶发「滑一下就退出」的根因；
-                // 正确行为是退到后台，播放/媒体会话继续存活。
-                const handled = item && item.handleBack && item.handleBack()
+                // （例如已在首页）却又不 accept，事件会落到 Qt Android 默认处理
+                // → finish() 直接杀进程。正确行为是退到后台，播放/媒体会话继续存活。
+                const handled = item && item.handleBack && item.handleBack(true)
                 console.log("[返回] shell Keys 捕获 Back，handled=", handled,
                             "platform=", Qt.platform.os)
                 if (handled) {

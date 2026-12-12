@@ -52,8 +52,11 @@ Item {
     // 返回键 / Esc：内置浏览器 → 队列 → MV → 播放页 → 首页，逐级回退；已在首页则交还系统
     // 由 Main.qml 注入：先走网页历史后退，退无可退才关浏览器
     property var browserBack: function() { return false }
-    function handleBack() {
-        if (browserBack()) {
+    // skipBrowser：窗口层已调过一次 handleBrowserBack()（含 150ms 去抖），外壳
+    // 再调会被去抖判成同一次按键的第二条通道而返回 true，整次返回变成空操作。
+    // 详见 MainMobile.qml 里同名参数的注释。
+    function handleBack(skipBrowser) {
+        if (!skipBrowser && browserBack()) {
             return true
         }
         if (queueOpen) {
