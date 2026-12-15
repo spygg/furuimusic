@@ -133,7 +133,7 @@ CONFIG(legacy_widgets) {
     # legacy_widgets 分支在上方已无条件 QT += widgets，这里只补 QML 分支的桌面构建。
     !android:!ios: QT += widgets
     HEADERS += ui/PlatformAdapter.h ui/ThemeManager.h ui/GlyphImageProvider.h ui/AndroidMediaSession.h
-    SOURCES += ui/main.cpp ui/PlatformAdapter.cpp ui/ThemeManager.cpp ui/GlyphImageProvider.cpp ui/AndroidMediaSession.cpp
+    SOURCES += main.cpp ui/PlatformAdapter.cpp ui/ThemeManager.cpp ui/GlyphImageProvider.cpp ui/AndroidMediaSession.cpp
     !android:!ios: {
         HEADERS += ui/TrayController.h
         SOURCES += ui/TrayController.cpp

@@ -19,26 +19,26 @@
 #include <functional>
 #include <QtGlobal>
 
-#include "../core/AppController.h"
-#include "../core/AuthManager.h"
-#include "../core/BrowserController.h"
-#include "../core/HttpClient.h"
-#include "../core/Library.h"
-#include "../core/Logger.h"
-#include "../core/Diagnostics.h"
-#include "../core/Feedback.h"
-#include "../core/ScriptEngine.h"
-#include "../core/Settings.h"
-#include "../core/SourceManager.h"
-#include "../core/UpdateChecker.h"
-#include "../core/UserApi.h"
-#include "../core/Version.h"
-#include "GlyphImageProvider.h"
-#include "AndroidMediaSession.h"
-#include "PlatformAdapter.h"
-#include "ThemeManager.h"
+#include "core/AppController.h"
+#include "core/AuthManager.h"
+#include "core/BrowserController.h"
+#include "core/HttpClient.h"
+#include "core/Library.h"
+#include "core/Logger.h"
+#include "core/Diagnostics.h"
+#include "core/Feedback.h"
+#include "core/ScriptEngine.h"
+#include "core/Settings.h"
+#include "core/SourceManager.h"
+#include "core/UpdateChecker.h"
+#include "core/UserApi.h"
+#include "core/Version.h"
+#include "ui/GlyphImageProvider.h"
+#include "ui/AndroidMediaSession.h"
+#include "ui/PlatformAdapter.h"
+#include "ui/ThemeManager.h"
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
-#include "TrayController.h"
+#include "ui/TrayController.h"
 #include <QApplication>
 #include <QDir>
 #include <QLocalServer>
@@ -49,7 +49,7 @@
 #include <QtWebView/qtwebviewfunctions.h>
 #endif
 #ifdef FURUI_HAVE_FFMPEG
-#include "FfmpegVideoPlayer.h"
+#include "ui/FfmpegVideoPlayer.h"
 #endif
 #ifdef FURUI_HAVE_BREAKPAD
 #include "thirdparty/breakpad/crashhandler.h"

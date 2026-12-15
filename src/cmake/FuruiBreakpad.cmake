@@ -13,7 +13,7 @@
 #   2) 它产出 FuruiBreakpad 静态库，并定义缓存变量 FURUI_HAVE_BREAKPAD（ON/OFF）
 #   3) CMakeLists 在构建 FuruiMusic 时按 FURUI_HAVE_BREAKPAD 链接并定义宏
 #
-# 崩溃转储落点：<应用数据目录>/crashes（见 src/ui/main.cpp 的 Init 调用）
+# 崩溃转储落点：<应用数据目录>/crashes（见 src/main.cpp 的 Init 调用）
 # 注：minidump 是二进制转储，需配合 dump_syms + minidump_stackwalk 离线符号化，
 #     该步骤在 CI / 开发者本机独立进行，不进应用。
 

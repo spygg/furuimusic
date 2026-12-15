@@ -7,7 +7,7 @@
 #
 # src/ 目录职责（构建所需的一切都在本目录内）：
 #   core/      业务后端：音源、账号、播放、曲库、开放 API、HTTP
-#   ui/        QML 前端 + UI 侧 C++ 适配（含 main.cpp、图标、qml.qrc）
+#   ui/        QML 前端 + UI 侧 C++ 适配（图标、qml.qrc；程序入口在 src/main.cpp）
 #   config/    声明式配置（sources.json、version.json 也在 src 根）
 #   platform/  各平台打包资源：android-qt5/（qmake）、android-qt6/（CMake）
 #   legacy/    已弃用、默认不编译的代码：widgets/（老 Widgets 前端）
@@ -163,7 +163,7 @@ set(CORE_FILES
 )
 
 set(UI_FILES
-    ui/main.cpp
+    main.cpp
     ui/PlatformAdapter.h ui/PlatformAdapter.cpp
     ui/AndroidMediaSession.h ui/AndroidMediaSession.cpp
     ui/ThemeManager.h ui/ThemeManager.cpp
