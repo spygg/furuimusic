@@ -143,7 +143,11 @@ CONFIG(legacy_widgets) {
     # Qt5 自编译 FFmpeg 播放后端：src/scripts/build_ffmpeg_desktop.bat 产出
     # build_output/ffmpeg-qt5。检测到静态库就启用 C++ 自解码播放器，
     # 完全绕开 DirectShow；没检测到仍可构建，MV 只是给出降级说明。
-    # Android 的 Qt5 qmake 链路不能链接桌面 MinGW 编译的 .a，显式排除
+    # Android 的 Qt5 qmake 链路不能链接桌面 MinGW 编译的 .a，显式排除。
+    # 仅 Qt5：Qt6 主交付走 CMake（QtMultimedia FFmpeg 插件），FfmpegVideoPlayer
+    # 用的 QAudioDeviceInfo 等 Qt5 API 在 Qt6 已移除，Creator 选 Qt6 kit 编
+    # .pro 时若不加此门控会直接编译失败（报 QAudioDeviceInfo: No such file）。
+    lessThan(QT_MAJOR_VERSION, 6) {
     !android {
     FURUI_FF_ROOT = $$(FURUI_FFMPEG_ROOT)
     isEmpty(FURUI_FF_ROOT): FURUI_FF_ROOT = $$PWD/../build_output/ffmpeg-qt5
@@ -164,6 +168,7 @@ CONFIG(legacy_widgets) {
         message("Qt5 FFmpeg playback backend enabled: $$FURUI_FF_ROOT")
     } else {
         message("Qt5 FFmpeg backend not found - MV falls back to DirectShow")
+    }
     }
     }
     OTHER_FILES += \
