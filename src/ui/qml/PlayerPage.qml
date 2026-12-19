@@ -43,7 +43,7 @@ Item {
                                                       : root.width >= 760)
                                  : root.width >= 760
     // 中等宽度的横屏窗口（车机分屏：约 560×500）：双栏会把封面和歌词各挤成一条，
-    // 改走单栏 pager，一次只显示封面或歌词（与竖屏一致，左右滑动切换）。
+    // 改走单栏 pager，一次只显示歌词或封面（与竖屏一致，左右滑动切换）。
     // 矮横屏(<420)没有可用单栏高度，仍保留双栏，否则 compactTiny 会把封面/歌词全部隐藏。
     readonly property bool splitSingle: !root.wide
                                         && (root.inMultiWindow || root.width >= root.height)
@@ -526,7 +526,7 @@ Item {
         }
 
         // ---------- 窄屏 / 移动竖屏：参考 lx-music-mobile 播放页 ----------
-        // 封面页 ↔ 歌词页 SwipeView 左右滑动切换 + 页点指示器；
+        // 歌词页 ↔ 封面页 SwipeView 左右滑动切换 + 页点指示器；
         // 标题/艺人、进度、控件、音量按钮固定贴底，不做整页滚动
         Item {
             id: compactPane
@@ -578,10 +578,69 @@ Item {
                     Layout.minimumHeight: 80
                     visible: !root.compactTiny
                     clip: true
-                    // 横向手势让给「左滑返回上一页」，封面↔歌词改为点击切换
+                    // 横向手势让给「左滑返回上一页」，歌词↔封面改为点击切换
                     interactive: false
 
-                    // 第 1 页：封面保持正方形，整体略上移，封面下方显示当前一两句歌词，
+                    // 第 1 页：歌词（页内自带纵向滚动）
+                    Item {
+                        Loader {
+                            active: !root.wide
+                            anchors.fill: parent
+                            sourceComponent: lyricComp
+                        }
+                        // 歌词页空白：点一下回封面；横向左滑下一首、右滑上一首，
+                        // 边缘起手交给系统返回（→ 曲库）。
+                        // z 更低，纵向滚动仍由上层 ListView 处理。
+                        // 任何方向位移超出点击容差先置 swiped，抑制松手误触点击。
+                        MouseArea {
+                            id: compactLyricGesture
+                            anchors.fill: parent
+                            z: -1
+                            property real pressX: 0
+                            property real pressY: 0
+                            property bool swiped: false
+                            property bool fromEdge: false
+                            property bool acted: false
+                            onPressed: function (mouse) {
+                                pressX = mouse.x
+                                pressY = mouse.y
+                                swiped = false
+                                acted = false
+                                fromEdge = root.startsInSystemEdge(
+                                               compactLyricGesture.mapToItem(null, mouse.x, 0).x)
+                            }
+                            onPositionChanged: function (mouse) {
+                                if (!pressed) return
+                                const dx = mouse.x - pressX
+                                const dy = mouse.y - pressY
+                                if (Math.abs(dx) > 24 || Math.abs(dy) > 24)
+                                    swiped = true
+                                if (fromEdge) {
+                                    // 系统返回手势接管：应用侧不切歌，只留一行现场日志
+                                    if (!acted && Math.abs(dx) > root.swipeThreshold) {
+                                        acted = true
+                                        console.info("[UI] 手势 起点在系统边缘 → 交给系统返回")
+                                    }
+                                    return
+                                }
+                                if (!acted && Math.abs(dx) > root.swipeThreshold
+                                        && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                                    acted = true
+                                    root.swipeTrack(dx)
+                                }
+                            }
+                            onClicked: {
+                                if (!swiped && !fromEdge)
+                                    pager.setCurrentIndex(1)
+                            }
+                            onCanceled: {
+                                swiped = true
+                                acted = true
+                            }
+                        }
+                    }
+
+                    // 第 2 页：封面保持正方形，整体略上移，封面下方显示当前一两句歌词，
                     // 填掉高屏上封面与页底之间的空白（封面边长封顶 300）
                     Item {
                         id: compactCoverPage
@@ -652,7 +711,7 @@ Item {
                             }
                             onClicked: {
                                 if (!swiped && !fromEdge)
-                                    pager.setCurrentIndex(1)
+                                    pager.setCurrentIndex(0)
                             }
                             // 系统返回手势接管时会发 canceled 而不是 released：
                             // 必须清掉按下态，否则下一次点击/滑动会被残留状态带偏
@@ -726,65 +785,6 @@ Item {
                                     elide: Text.ElideRight
                                     horizontalAlignment: root.lyricHAlign
                                 }
-                            }
-                        }
-                    }
-
-                    // 第 2 页：歌词（页内自带纵向滚动）
-                    Item {
-                        Loader {
-                            active: !root.wide
-                            anchors.fill: parent
-                            sourceComponent: lyricComp
-                        }
-                        // 歌词页空白：点一下回封面；横向左滑下一首、右滑上一首，
-                        // 边缘起手交给系统返回（→ 曲库）。
-                        // z 更低，纵向滚动仍由上层 ListView 处理。
-                        // 任何方向位移超出点击容差先置 swiped，抑制松手误触点击。
-                        MouseArea {
-                            id: compactLyricGesture
-                            anchors.fill: parent
-                            z: -1
-                            property real pressX: 0
-                            property real pressY: 0
-                            property bool swiped: false
-                            property bool fromEdge: false
-                            property bool acted: false
-                            onPressed: function (mouse) {
-                                pressX = mouse.x
-                                pressY = mouse.y
-                                swiped = false
-                                acted = false
-                                fromEdge = root.startsInSystemEdge(
-                                               compactLyricGesture.mapToItem(null, mouse.x, 0).x)
-                            }
-                            onPositionChanged: function (mouse) {
-                                if (!pressed) return
-                                const dx = mouse.x - pressX
-                                const dy = mouse.y - pressY
-                                if (Math.abs(dx) > 24 || Math.abs(dy) > 24)
-                                    swiped = true
-                                if (fromEdge) {
-                                    // 系统返回手势接管：应用侧不切歌，只留一行现场日志
-                                    if (!acted && Math.abs(dx) > root.swipeThreshold) {
-                                        acted = true
-                                        console.info("[UI] 手势 起点在系统边缘 → 交给系统返回")
-                                    }
-                                    return
-                                }
-                                if (!acted && Math.abs(dx) > root.swipeThreshold
-                                        && Math.abs(dx) > Math.abs(dy) * 1.2) {
-                                    acted = true
-                                    root.swipeTrack(dx)
-                                }
-                            }
-                            onClicked: {
-                                if (!swiped && !fromEdge)
-                                    pager.setCurrentIndex(0)
-                            }
-                            onCanceled: {
-                                swiped = true
-                                acted = true
                             }
                         }
                     }
@@ -1691,7 +1691,7 @@ Item {
                                         || Math.abs(mouseY - pressY) > 10)
                                     return
                                 pressX = -1
-                                pager.setCurrentIndex(0)
+                                pager.setCurrentIndex(1)
                             }
                             onCanceled: {
                                 pressX = -1
