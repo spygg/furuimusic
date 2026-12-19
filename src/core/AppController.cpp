@@ -1731,6 +1731,12 @@ void AppController::resolveAndPlay(const Song &song)
 
     const QString key = preloadKey(song, d->quality);
     const quint64 lyricGeneration = ++d->lyricGen;
+    // 切歌这一刻立即清掉上一首歌词：歌词是异步取回的，主路径（下面预取缓存
+    // 未命中时发 SourceManager::lyric）要等回调才 setLyrics，这段空窗期若不清空，
+    // 界面会一直挂着上一首的词（实测：切到新歌后几秒仍显示上一首歌词）。
+    // 清空后先显示空态占位，新歌词回来再填充；缓存/预取命中分支会在同一函数里
+    // 紧接着 setLyrics 新词，不会看到空态闪烁。
+    PlayerController::instance()->setLyrics(QString(), QString());
 
     // 收藏歌单命中本地缓存：直接本地起播，跳过「解析地址」这一步。
     // resolveGen/fallbackGen 已经在上面递增过，上一首在途的取链/换源回调
