@@ -1,7 +1,11 @@
 {
-  "version": "1.4.74",
-  "desc": "改进\n- 窄屏播放页默认先显示歌词：歌词页与封面页顺序对调，进播放页第一眼就是歌词，封面右滑查看\n\n修复\n- 切歌后短暂显示上一首歌词：原先切歌只递增代次让旧歌词回调失效、却没立刻清空，跨平台异步取词那约 1 秒空窗期界面一直挂着上一首的词；现在切歌瞬间清空，取词期间显示空态占位，新词回来再填，不再串词",
+  "version": "1.4.75",
+  "desc": "修复\n- 音源切换顺序不生效：内置跨源搜索改为严格按音源优先级出场（相似度只在同平台内部挑歌），跨源成功后把实际提供直链的平台置顶而不是原平台，后面的音源也有机会被启用\n- 返回约 1 分钟无授权警告音频/试听片段的音源判定为失败：扣分、记本首坏候选、降权并继续换下一个源，不再停在提示音上；元数据缺失时也能识别约 1 分钟片段\n\n改进\n- 音源失败学习持久化：脚本×平台失败计数、某首歌的坏候选、原平台不可直接播歌曲跨重启保留并带过期时间，越用越顺手\n- 脚本候选超标时按脚本轮转裁剪，排在后面的脚本不再被直接截掉",
   "history": [
+    {
+      "version": "1.4.74",
+      "desc": "改进\n- 窄屏播放页默认先显示歌词：歌词页与封面页顺序对调，进播放页第一眼就是歌词，封面右滑查看\n\n修复\n- 切歌后短暂显示上一首歌词：原先切歌只递增代次让旧歌词回调失效、却没立刻清空，跨平台异步取词那约 1 秒空窗期界面一直挂着上一首的词；现在切歌瞬间清空，取词期间显示空态占位，新词回来再填，不再串词"
+    },
     {
       "version": "1.4.73",
       "desc": "新增\n- 播放页横滑切歌：封面区域左滑下一首、右滑上一首，一次拖动只切一首；起点落在系统边缘返回区（手势导航边缘 16~24dp）时应用不抢，交给系统返回回曲库——不再一滑既切歌又返回\n- 开发者收款码点击全屏：设置页「支持开发者」里两张码点一下即整屏放大，带「微信支付」「打开支付宝扫一扫」品牌色提示条，递手机给作者扫码更方便\n\n修复\n- 播放页按返回键、从屏幕边缘右滑毫无反应：窗口层与外壳两条返回通道各调一次浏览器后退，150ms 去抖把第二次当成同一次按键直接吞掉，整次返回变空操作；现在窗口层调用跳过这一步，只有浏览器自己的后退仍去抖，首页也能正常退回后台\n- 两张收款码在弹层里大小差 1.5 倍：原图二维码占比不同导致显示尺寸不一致，改为按方形卡片裁切统一尺寸\n- 全屏看收款码时按返回键连页面一起退：全屏层自己吃掉返回键，只关码不退页\n\n改进\n- 收款码全屏层挂到窗口根节点：原先挂在设置页内部，铺不满整屏、只压暗半边，深黑边很难看；现在整窗居中、背景柔和压暗，矮屏也不会顶到播放条\n- 横滑切歌与边缘忽略都写 [UI] 日志，车机现场可凭日志判断是没识别还是被忽略"
@@ -300,12 +304,12 @@
     }
   ],
   "downloads": {
-    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.74/FuruiMusic-windows-x64.zip",
-    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.74/FuruiMusic-linux-x86_64.AppImage",
-    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.74/FuruiMusic-macos-x86_64.zip",
-    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.74/FuruiMusic-android-arm64-v8a.apk",
-    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.74/FuruiMusic-android-arm64-v8a-signed.apk",
-    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.74/FuruiMusic-carcompat-netease-arm64-v8a.apk",
-    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.74/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
+    "windows": "https://github.com/spygg/furuimusic/releases/download/v1.4.75/FuruiMusic-windows-x64.zip",
+    "linux": "https://github.com/spygg/furuimusic/releases/download/v1.4.75/FuruiMusic-linux-x86_64.AppImage",
+    "macos": "https://github.com/spygg/furuimusic/releases/download/v1.4.75/FuruiMusic-macos-x86_64.zip",
+    "android": "https://github.com/spygg/furuimusic/releases/download/v1.4.75/FuruiMusic-android-arm64-v8a.apk",
+    "android-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.75/FuruiMusic-android-arm64-v8a-signed.apk",
+    "android-carcompat": "https://github.com/spygg/furuimusic/releases/download/v1.4.75/FuruiMusic-carcompat-netease-arm64-v8a.apk",
+    "android-carcompat-release": "https://github.com/spygg/furuimusic/releases/download/v1.4.75/FuruiMusic-carcompat-netease-arm64-v8a-signed.apk"
   }
 }
