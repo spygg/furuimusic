@@ -204,6 +204,19 @@ void TrackPrefetch::prune(const QString &keepDir)
     }
 }
 
+void TrackPrefetch::discard(const Song &song, const QString &quality)
+{
+    const QString key = keyOf(song, quality);
+    if (m_activeKey == key && m_reply) {
+        QNetworkReply *old = m_reply;
+        m_reply = nullptr;
+        m_activeKey.clear();
+        ++m_gen;          // 作废在途回调，避免它继续校验/保留已丢弃的文件
+        old->abort();
+    }
+    QDir(dirFor(key)).removeRecursively();
+}
+
 void TrackPrefetch::clear()
 {
     ++m_gen;

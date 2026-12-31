@@ -4,6 +4,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDebug>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -346,6 +347,7 @@ void ScriptSourceManager::load()
         if (!m_order.contains(id)) m_order << id;
     }
     loadScores();
+    loadFeedback();
 }
 
 int ScriptSourceManager::rankOf(const QString &id) const
@@ -408,6 +410,81 @@ int ScriptSourceManager::scoreOf(const QString &id, const QString &lxKey) const
     return m_score.value(id + QLatin1Char('|') + lxKey, 0);
 }
 
+// 失败学习的有效期：候选失败 24h 后重新给机会；某首歌的坏候选 7 天后过期，
+// 避免音源修复/换接口后仍被旧记录永久跳过（「越听越好用」也要能自动纠错）。
+static const qint64 kCandidateFailTtlMs = 24LL * 3600 * 1000;
+static const qint64 kBadPlaybackTtlMs = 7LL * 24 * 3600 * 1000;
+static const int kMaxBadPlaybackEntries = 600;
+
+int ScriptSourceManager::candidateFailCount(const QString &key) const
+{
+    const int n = m_candidateFails.value(key, 0);
+    if (n <= 0) return 0;
+    const qint64 at = m_candidateFailAt.value(key, 0);
+    if (at > 0 && QDateTime::currentMSecsSinceEpoch() - at > kCandidateFailTtlMs)
+        return 0;
+    return n;
+}
+
+void ScriptSourceManager::loadFeedback()
+{
+    m_candidateFails.clear();
+    m_candidateFailAt.clear();
+    m_badPlayback.clear();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+
+    const QJsonDocument failsDoc = QJsonDocument::fromJson(
+        Settings::string(QStringLiteral("scriptCandidateFails")).toUtf8());
+    if (failsDoc.isObject()) {
+        const QJsonObject obj = failsDoc.object();
+        for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+            const QJsonArray arr = it.value().toArray();
+            if (arr.size() < 2) continue;
+            const int n = arr.at(0).toInt();
+            const qint64 at = qint64(arr.at(1).toDouble());
+            if (n <= 0 || (at > 0 && now - at > kCandidateFailTtlMs)) continue;
+            m_candidateFails.insert(it.key(), n);
+            m_candidateFailAt.insert(it.key(), at);
+        }
+    }
+    const QJsonDocument badDoc = QJsonDocument::fromJson(
+        Settings::string(QStringLiteral("scriptBadPlayback")).toUtf8());
+    if (badDoc.isObject()) {
+        const QJsonObject obj = badDoc.object();
+        for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+            const qint64 at = qint64(it.value().toDouble());
+            if (at > 0 && now - at <= kBadPlaybackTtlMs)
+                m_badPlayback.insert(it.key(), at);
+        }
+    }
+    qInfo().noquote() << QStringLiteral("[换源] 已恢复持久化学习记录：候选失败 %1 条，坏候选 %2 条")
+                             .arg(int(m_candidateFails.size()))
+                             .arg(int(m_badPlayback.size()));
+}
+
+void ScriptSourceManager::saveCandidateFails()
+{
+    QJsonObject obj;
+    for (auto it = m_candidateFails.constBegin(); it != m_candidateFails.constEnd(); ++it) {
+        if (it.value() <= 0) continue;
+        QJsonArray arr;
+        arr.append(it.value());
+        arr.append(double(m_candidateFailAt.value(it.key(), 0)));
+        obj.insert(it.key(), arr);
+    }
+    Settings::set(QStringLiteral("scriptCandidateFails"),
+                  QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
+}
+
+void ScriptSourceManager::saveBadPlayback()
+{
+    QJsonObject obj;
+    for (auto it = m_badPlayback.constBegin(); it != m_badPlayback.constEnd(); ++it)
+        obj.insert(it.key(), double(it.value()));
+    Settings::set(QStringLiteral("scriptBadPlayback"),
+                  QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
+}
+
 void ScriptSourceManager::reportResult(const QString &id, const QString &lxKey, bool ok, int weight)
 {
     if (id.isEmpty() || lxKey.isEmpty())
@@ -420,12 +497,16 @@ void ScriptSourceManager::reportResult(const QString &id, const QString &lxKey, 
     const int delta = weight != 0 ? weight : (ok ? 2 : -2);
     m_score.insert(key, qBound(-6, now + delta, 12));
     saveScores();
-    // 会话级失败计数：连续/累计失败 2 次的候选，后续换源直接跳过（成功一次即恢复）。
+    // 失败计数：累计失败 2 次的候选，后续换源跳过（成功一次即恢复），持久化保存。
     // 只记「失败」这一极性：weight 为正但 ok=false（如播放失败 -4/-8）也计入。
-    if (ok)
-        m_candidateFails.remove(key);
-    else
-        ++m_candidateFails[key];
+    if (ok) {
+        if (m_candidateFails.remove(key) > 0 || m_candidateFailAt.remove(key) > 0)
+            saveCandidateFails();
+    } else {
+        m_candidateFails.insert(key, qMin(m_candidateFails.value(key, 0) + 1, 20));
+        m_candidateFailAt.insert(key, QDateTime::currentMSecsSinceEpoch());
+        saveCandidateFails();
+    }
 }
 
 void ScriptSourceManager::notePlaybackFailure(const QString &id, const QString &lxKey,
@@ -433,11 +514,22 @@ void ScriptSourceManager::notePlaybackFailure(const QString &id, const QString &
 {
     if (id.isEmpty() || lxKey.isEmpty() || songKey.isEmpty())
         return;
-    if (songKey != m_badPlaybackSong) {
-        m_badPlaybackSong = songKey;
-        m_badPlayback.clear();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    m_badPlayback.insert(songKey + QLatin1Char('|') + id + QLatin1Char('|') + lxKey, now);
+    // 清理过期与超出上限的旧记录（保留最近的），避免设置项无限膨胀
+    for (auto it = m_badPlayback.begin(); it != m_badPlayback.end();) {
+        if (now - it.value() > kBadPlaybackTtlMs)
+            it = m_badPlayback.erase(it);
+        else
+            ++it;
     }
-    m_badPlayback.insert(songKey + QLatin1Char('|') + id + QLatin1Char('|') + lxKey);
+    while (m_badPlayback.size() > kMaxBadPlaybackEntries) {
+        auto oldest = m_badPlayback.begin();
+        for (auto it = m_badPlayback.begin(); it != m_badPlayback.end(); ++it)
+            if (it.value() < oldest.value()) oldest = it;
+        m_badPlayback.erase(oldest);
+    }
+    saveBadPlayback();
     qWarning().noquote() << QStringLiteral("[换源] 本首跳过该候选：") + id
                                 + QStringLiteral(" [") + lxKey + QLatin1Char(']');
 }
@@ -1683,17 +1775,19 @@ void ScriptSourceManager::resolve(const Song &song, const QString &quality, Play
     // 同一首歌内，播放器已经证明「打不开」的候选先剔掉：这样一次点击就能轮到下一个源，
     // 而不是每轮都从成绩最高的那个重来（用户看到的是反复换源却始终没声）。
     const QString songKey = song.title + QLatin1Char('|') + song.artist;
-    if (songKey == m_badPlaybackSong && !m_badPlayback.isEmpty()) {
+    if (!m_badPlayback.isEmpty()) {
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
         QVector<Candidate> kept;
         kept.reserve(candidates.size());
         for (const Candidate &c : candidates) {
-            if (m_badPlayback.contains(songKey + QLatin1Char('|') + c.engineId
-                                       + QLatin1Char('|') + c.lxKey))
+            const qint64 at = m_badPlayback.value(songKey + QLatin1Char('|') + c.engineId
+                                                 + QLatin1Char('|') + c.lxKey, 0);
+            if (at > 0 && nowMs - at <= kBadPlaybackTtlMs)
                 continue;
             kept << c;
         }
         if (kept.size() != candidates.size()) {
-            qInfo().noquote() << QStringLiteral("[换源] 跳过本首已证明打不开的 %1 个候选，剩 %2 个")
+            qInfo().noquote() << QStringLiteral("[换源] 跳过本首已证明打不开/只给提示片段的 %1 个候选，剩 %2 个")
                                      .arg(int(candidates.size() - kept.size())).arg(int(kept.size()));
             candidates = kept;
         }
@@ -1705,26 +1799,50 @@ void ScriptSourceManager::resolve(const Song &song, const QString &quality, Play
         if (cb) cb(p);
         return;
     }
-    // 会话级跳过：本会话内已累计失败 ≥2 次的「脚本×平台」候选直接剔除，
+    // 持久化失败计数跳过：累计失败 ≥2 次（且有效期内）的「脚本×平台」候选剔除，
     // 避免每首歌都先撞一遍已知失败的源再层层回落（用户看到的就是反复报失败）。
     // 全部候选都被剔除时保留原列表兜底——宁可再试一次，也不让取链无源可用。
     {
         QVector<Candidate> healthy;
         healthy.reserve(candidates.size());
         for (const Candidate &c : candidates) {
-            if (m_candidateFails.value(c.engineId + QLatin1Char('|') + c.lxKey, 0) >= 2)
+            if (candidateFailCount(c.engineId + QLatin1Char('|') + c.lxKey) >= 2)
                 continue;
             healthy << c;
         }
         if (!healthy.isEmpty() && healthy.size() != candidates.size()) {
-            qInfo().noquote() << QStringLiteral("[换源] 会话内失败≥2次，跳过 %1 个候选，剩 %2 个")
+            qInfo().noquote() << QStringLiteral("[换源] 失败记录≥2次，跳过 %1 个候选，剩 %2 个")
                                      .arg(int(candidates.size() - healthy.size()))
                                      .arg(int(healthy.size()));
             candidates = healthy;
         }
     }
-    if (candidates.size() > 14)
-        candidates.resize(14);
+    // 候选过多时按脚本轮转裁剪：每个脚本先保证拿到 1 个候选，再补第 2 个……
+    // 直接 resize 会让低分脚本（排在后面的音源）永远挤不进前 14，失去被尝试和翻盘的机会。
+    if (candidates.size() > 14) {
+        QVector<Candidate> trimmed;
+        QStringList engines;
+        for (const Candidate &c : candidates)
+            if (!engines.contains(c.engineId)) engines << c.engineId;
+        for (int round = 0; trimmed.size() < 14; ++round) {
+            bool any = false;
+            for (const QString &engine : engines) {
+                int seen = 0;
+                for (const Candidate &c : candidates) {
+                    if (c.engineId != engine) continue;
+                    if (seen == round) {
+                        trimmed << c;
+                        any = true;
+                        break;
+                    }
+                    ++seen;
+                }
+                if (trimmed.size() >= 14) break;
+            }
+            if (!any) break;
+        }
+        candidates = trimmed;
+    }
     {
         QStringList plan;
         for (int i = 0; i < candidates.size(); ++i) {

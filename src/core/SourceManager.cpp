@@ -55,6 +55,14 @@ SourceManager::SourceManager(QObject *parent)
         m_sourceOrder = saved.split(QLatin1Char(','), Qt::SkipEmptyParts);
     for (MusicSource *s : m_sources)
         if (!m_sourceOrder.contains(s->id())) m_sourceOrder.append(s->id());
+    // 恢复跨重启记住的「本会话/历史已知不可直接播」歌曲（曾返回无授权提示、
+    // 只有试听或明确不可播），下次点同一首直接走自定义/替代音源。
+    const QStringList known = Settings::get(QStringLiteral("knownUnplayable")).toStringList();
+    for (const QString &k : known)
+        if (!k.isEmpty()) m_knownUnplayable.insert(k);
+    qInfo().noquote() << QStringLiteral("[取链] 当前音源优先级：%1，已知不可直接播歌曲 %2 首")
+                             .arg(m_sourceOrder.join(QStringLiteral(" > ")))
+                             .arg(int(m_knownUnplayable.size()));
     refreshSessions();
 }
 
@@ -275,6 +283,10 @@ void SourceManager::noteNeedsSubstitute(const Song &song)
     // 一次进程内通常只有几十首；给个上限，避免长时间挂着无限增长
     if (m_knownUnplayable.size() > 500) m_knownUnplayable.clear();
     m_knownUnplayable.insert(k);
+    QStringList list;
+    list.reserve(m_knownUnplayable.size());
+    for (const QString &s : m_knownUnplayable) list << s;
+    Settings::set(QStringLiteral("knownUnplayable"), list);
 }
 
 bool SourceManager::isKnownUnplayable(const Song &song) const
@@ -440,22 +452,31 @@ void SourceManager::tryCrossSource(const Song &song, const QString &quality,
                          [](const QPair<qreal, Song> &a, const QPair<qreal, Song> &b) {
                              return a.first > b.first;
                          });
-        // 按平台轮转挑候选：同一平台最多先拿 2 首，避免 5 个名额全被
-        // 网易云的 VIP 版本占满，酷狗的 DJ 版等真正可播版本根本排不上。
+        // 候选必须按 m_sourceOrder 的音源优先级出场，相似度只用于同一平台内部挑歌。
+        // 旧实现直接按相似度做跨平台轮转，sourceOrder / promote / demote 对这条
+        // 最常用的跨源路径完全不生效，排在后面的平台几乎轮不到。
+        QHash<QString, QVector<QPair<qreal, Song>>> bySource;
+        for (const auto &item : ranked)
+            bySource[item.second.source].append(item);
+        QStringList sourceOrder;
+        for (const QString &id : m_sourceOrder)
+            if (bySource.contains(id)) sourceOrder << id;
+        for (auto it = bySource.constBegin(); it != bySource.constEnd(); ++it)
+            if (!sourceOrder.contains(it.key())) sourceOrder << it.key();   // 未登记的新源兜底
+        // 每个平台按优先级先各拿最优的 1 首，第二轮再补各平台第 2 首（最多 12 个），
+        // 保证每个平台都有出场机会，又不会被某一个平台的多个版本占满名额。
         QVector<QPair<qreal, Song>> cands;
-        QHash<QString, int> perPlatform;
         for (int round = 0; round < 2 && cands.size() < 12; ++round) {
-            for (const auto &item : ranked) {
+            for (const QString &src : sourceOrder) {
                 if (cands.size() >= 12) break;
-                const QString src = item.second.source;
-                if (perPlatform.value(src, 0) >= round + 1) continue;
-                perPlatform.insert(src, perPlatform.value(src, 0) + 1);
-                cands.append(item);
+                const QVector<QPair<qreal, Song>> &list = bySource.value(src);
+                if (round < list.size()) cands.append(list.at(round));
             }
         }
         *started = true;
-        qInfo().noquote() << QStringLiteral("[取链] 内置跨源搜索「%1 %2」→ %3 条，候选 %4 个")
-                                 .arg(song.title, song.artist).arg(int(list.size())).arg(cands.size());
+        qInfo().noquote() << QStringLiteral("[取链] 内置跨源搜索「%1 %2」→ %3 条，候选 %4 个，顺序：%5")
+                                 .arg(song.title, song.artist).arg(int(list.size())).arg(cands.size())
+                                 .arg(sourceOrder.join(QStringLiteral(" > ")));
 
         const auto candsPtr = std::make_shared<QVector<QPair<qreal, Song>>>(cands);
         auto tryAt = std::make_shared<std::function<void(int)>>();
@@ -574,6 +595,8 @@ void SourceManager::resolveAlternate(const Song &song, const QStringList &exclud
                 candidates << s->id();
     }
     if (candidates.isEmpty()) { if (cb) cb(Playable()); return; }
+    qInfo().noquote() << QStringLiteral("[换源] 候选音源顺序：%1")
+                             .arg(candidates.join(QStringLiteral(" > ")));
 
     auto attempt = std::make_shared<std::function<void(int)>>();
     // 换源结果契约是「恰好一次回调」。虽然当前各平台的 search/resolveUrl 都是单次

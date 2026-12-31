@@ -38,6 +38,9 @@ public:
     // quiet=true：后台预取链用，跳过 demoteSource/noteNeedsSubstitute 等排名副作用
     void resolve(const Song &song, const QString &quality, PlayableCallback cb,
                  bool quiet = false);
+    // 播放器确认某首歌当前只能拿到试听/无授权提示片段时调用：本会话后续直接跳过
+    // 原平台直链，改走自定义/替代音源（与平台明确返回「需要会员」同一处理）。
+    void markUnplayable(const Song &song) { noteNeedsSubstitute(song); }
     // 播放失败后的换源：依次尝试 custom 与各内置平台（按 m_sourceOrder 优先级），
     // 跳过 exclude 中的音源（通常是已失败的原平台 + 已尝试过的候选）。找到可播直链即回调。
     void resolveAlternate(const Song &song, const QStringList &exclude,

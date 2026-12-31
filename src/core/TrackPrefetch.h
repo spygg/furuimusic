@@ -32,6 +32,8 @@ public:
     QString pathFor(const Song &song, const QString &quality) const;
     // 用已取到的直链把这首整首下到本地；已有完整文件、正在下同一首时直接跳过
     void prefetch(const Song &song, const Playable &p, const QString &quality);
+    // 丢弃某一首的预缓存（落盘后发现是试听/无授权提示片段，或换源拿到好直链后）
+    void discard(const Song &song, const QString &quality);
     // 停止在途下载并删除全部预缓存文件
     void clear();
 

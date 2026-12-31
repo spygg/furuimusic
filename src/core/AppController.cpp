@@ -1935,8 +1935,16 @@ void AppController::applyResolveResult(const Song &song, const Playable &p)
                         : p.substituteSource)
             : (song.vip ? QStringLiteral("VIP") : QString());
     d->currentSourceLabel = SourceConfig::instance()->nameOf(song.source);
-    // 原平台取链成功：把成功源置顶，让后续换源优先尝试它（"成功源放到第一位"）。
-    SourceManager::instance()->promoteSource(song.source);
+    // 把「真正提供直链的音源」置顶，而不是永远把点歌时所在的平台置顶：
+    // 否则跨源换到 B 后，tryCrossSource 刚 promote(B)，这里又把原平台 A 顶回第一，
+    // 排在后面的音源永远没有稳定机会。脚本源由进度过 2s 后的 pendingEngine 单独置顶；
+    // vkeys/custom 不是内置平台，不参与内置 sourceOrder 排序。
+    if (p.engineId.isEmpty()) {
+        const QString actualSource = p.source.isEmpty() ? song.source : p.source;
+        if (actualSource != QLatin1String("custom") && actualSource != QLatin1String("vkeys")
+            && SourceManager::instance()->source(actualSource))
+            SourceManager::instance()->promoteSource(actualSource);
+    }
     PlayerController::instance()->playUrl(p.url, p.headers);
     Library::instance()->addHistory(song);
     // 听过就缓存：收藏里的歌播过一次之后才下到本地，下一遍直接起播
@@ -2127,10 +2135,11 @@ void AppController::onPlayerError(const QString &msg)
     startAlternateFallback(song, failedPos, msg);
 }
 
-// 平台（QQ/网易云/酷狗等）对无版权或 VIP 曲目常只下发 60 秒试听，元数据却是整首
-// 时长（实测 QQ「无双」元数据 233s、下发 960887 字节只够 60s）。播起来后拿播放器
-// 的真实时长核对一下：差得离谱就按「这条源只给了试听」处理，换源走自定义音源——
-// 比「放一分钟就被切走」好得多，也解释了用户看到的「没播完就跳」。
+// 平台（QQ/网易云/酷狗/咪咕等）对无版权或 VIP 曲目常只下发 60 秒试听，甚至直接返回
+// 一段约 1 分钟的「无授权」语音提示；元数据却是整首时长（实测 QQ「无双」元数据 233s、
+// 下发 960887 字节只够 60s；咪咕搜索还不给时长）。播起来后拿播放器的真实时长核对：
+// 明显短一截或恰好落在「约 1 分钟提示片段」区间，就判这个音源失败（扣分、记本首坏
+// 候选、排除后继续换下一个源），而不是当成试听成功继续占着顺序不放手。
 void AppController::checkTrialClip()
 {
     const Song song = d->currentSong;
@@ -2141,29 +2150,61 @@ void AppController::checkTrialClip()
 
     const qint64 expected = song.duration;
     const qint64 actual = PlayerController::instance()->duration();
-    // 元数据缺失/本身很短的曲目不判；差值不到 30s 或比例不到 30% 的也不判：
-    // 跨源匹配到的替代音源时长本来就常有几秒偏差，不能都当试听
-    if (expected < 60000 || actual <= 0) return;
-    if (expected - actual < 30000 || actual >= expected * 70 / 100) return;
+    if (actual <= 0) return;
+    // 「约 1 分钟」的无授权/试听提示片段：允许 50~75s 的编码/元数据误差
+    const bool aroundOneMinute = actual >= 50000 && actual <= 75000;
+    bool clip = false;
+    if (expected > 0) {
+        // 已知元数据：差值 ≥30s 且不足 70% 才算，避免把跨源匹配的几秒偏差误判
+        if (expected >= 60000 && expected - actual >= 30000
+            && actual < expected * 70 / 100)
+            clip = true;
+        // 元数据 60~90s 的短歌，实际只给约 1 分钟提示音，也按失败处理
+        if (!clip && aroundOneMinute && expected - actual >= 20000)
+            clip = true;
+    } else if (aroundOneMinute) {
+        // 元数据缺失（如咪咕搜索接口不返回时长）：约 1 分钟的音频按提示片段处理
+        clip = true;
+    }
+    if (!clip) return;
 
-    if (d->trialSwitches >= 2) {
+    if (d->trialSwitches >= 10) {
         Logger::write(QStringLiteral("W"),
-                      QStringLiteral("[试听] 已换 %1 个源仍是试听，放弃继续换：%2 - %3")
+                      QStringLiteral("[试听] 已换 %1 个源仍只拿到试听/无授权片段，放弃继续换：%2 - %3")
                           .arg(d->trialSwitches).arg(song.title, song.artist));
         return;
     }
     ++d->trialSwitches;
     Logger::write(QStringLiteral("W"),
-                  QStringLiteral("[试听] 只拿到试听片段，换源：%1 - %2（实际 %3s / 应为 %4s）")
+                  QStringLiteral("[试听] 判定为试听/无授权提示片段（按失败处理）：%1 - %2（实际 %3s / 应为 %4s）")
                       .arg(song.title, song.artist)
                       .arg(actual / 1000)
-                      .arg(expected / 1000));
-    setStatus(QStringLiteral("该音源只有试听，正在换源…"));
+                      .arg(expected > 0 ? QString::number(expected / 1000) : QStringLiteral("未知")));
+    setStatus(QStringLiteral("该音源只有试听/无授权提示，正在换源…"));
+    // 防止旧片段在 2s 处被记成「确认可播放」给坏源加分/置顶；同时清掉已缓存的坏直链
+    d->pendingEngine.clear();
+    d->pendingKey.clear();
+    const QString preloadSlot = preloadKey(song, d->quality);
+    d->preloaded.remove(preloadSlot);
+    d->preloadedAt.remove(preloadSlot);
+    // 本会话后续遇到这首歌直接跳过原平台直链（与平台明确报 VIP/无版权一致）
+    SourceManager::instance()->markUnplayable(song);
+    // 提示片段/试听不算正常来源：清掉预缓存落盘的同一段坏音频
+    TrackPrefetch::instance()->discard(song, d->quality);
+
+    auto continueFallback = [this, song]() {
+        // 按真实失败处理：扣当前提供者分数、记本首坏候选、排除后继续试下一个音源
+        startAlternateFallback(song, 0, QStringLiteral("音源只返回试听/无授权提示片段"), true);
+    };
     // 腾讯曲目先试免费直链：vkeys 对 VIP 曲目仍给 M800/M500/C600 的整首文件
-    // （实测「圣徒」7.0MB / 175s），拿不到再走原来的换源流程
+    // （实测「圣徒」7.0MB / 175s），拿不到再走原来的换源流程。vkeys 也试过就不再重试。
+    if (d->triedFallback.contains(QStringLiteral("vkeys"))) {
+        continueFallback();
+        return;
+    }
     const quint64 gen = ++d->fallbackGen;
     d->inFallback = true;
-    fetchTencentFullUrl(song, 0, [this, gen, song](const Playable &p) {
+    fetchTencentFullUrl(song, 0, [this, gen, song, continueFallback](const Playable &p) {
         if (gen != d->fallbackGen) return;      // 期间已切歌/已换源
         d->inFallback = false;
         if (p.ok) {
@@ -2172,8 +2213,8 @@ void AppController::checkTrialClip()
             applyResolveResult(song, p);
             return;
         }
-        // 直链也没有整首：回到换源流程，让脚本层再试一圈
-        startAlternateFallback(song, 0, QStringLiteral("音源只返回试听片段"), false);
+        // 直链也没有整首：回到换源流程，让脚本层与其它平台再试一圈
+        continueFallback();
     });
 }
 
@@ -2225,6 +2266,8 @@ void AppController::startAlternateFallback(const Song &song, qint64 failedPos, c
     // 与 onPlayerError 的曲中断流门槛一致：播放进度 10s 或看门狗停滞标记（量纲不同，
     // 短进度卡死 10s 也应算曲中断流），保证扣分力度判定统一。
     const bool midStream = failedPos >= 10000 || msg.contains(QStringLiteral("播放中断"));
+    const bool placeholderClip = msg.contains(QStringLiteral("试听"))
+            || msg.contains(QStringLiteral("无授权"));
     const QString brief = QStringLiteral("播放失败");
     if (penalize && !d->playingEngine.isEmpty()) {
         // 直链由「脚本 × 平台」提供：重度扣分并记本首坏候选，让换源优先选别的
@@ -2233,10 +2276,12 @@ void AppController::startAlternateFallback(const Song &song, qint64 failedPos, c
         ScriptSourceManager::instance()->notePlaybackFailure(
             d->playingEngine, d->playingKey,
             song.title + QLatin1Char('|') + song.artist);
-        if (midStream)
+        if (midStream || placeholderClip)
             ScriptSourceManager::instance()->demoteSource(d->playingEngine);
         qWarning().noquote() << QStringLiteral("[换源] 直链播不出来%1，扣分：%2 [%3]")
-                                    .arg(midStream ? QStringLiteral("（曲中断流）") : QString())
+                                    .arg(midStream ? QStringLiteral("（曲中断流）")
+                                                   : (placeholderClip ? QStringLiteral("（试听/无授权片段）")
+                                                                      : QString()))
                                     .arg(d->playingEngine, d->playingKey);
     } else if (penalize && !d->playingProviderSource.isEmpty()
                && d->playingProviderSource != QLatin1String("custom")) {
@@ -2278,6 +2323,14 @@ void AppController::startAlternateFallback(const Song &song, qint64 failedPos, c
                         ? (r.source.isEmpty() ? song.source : r.source) : QString();
                 d->inFallback = false;
                 d->trialChecked = false;   // 新源起播后重新核对是否只有试听
+                // 换源后的好直链覆盖预取缓存里的坏链接；顺手清掉之前按坏链接
+                // 预落到本地的试听/无授权片段，避免下次切歌又先播一分钟提示音。
+                const QString preloadSlot = preloadKey(song, d->quality);
+                if (d->preloaded.contains(preloadSlot)) {
+                    d->preloaded.insert(preloadSlot, r);
+                    d->preloadedAt.insert(preloadSlot, QDateTime::currentMSecsSinceEpoch());
+                }
+                TrackPrefetch::instance()->discard(song, d->quality);
                 PlayerController::instance()->playUrl(r.url, r.headers, failedPos);
                 Library::instance()->addHistory(song);
                 if (!song.uid.isEmpty() && Library::instance()->isFavorite(song.uid))

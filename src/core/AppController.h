@@ -536,11 +536,11 @@ private:
     // 播放（已取到直链但播不出来）失败：逐源换源重试，成功源置顶。d->inFallback 防重入。
     void onPlayerError(const QString &msg);
     // 曲中断流的最后一级恢复：换源（带音源扣分），从断点续播
-    // penalize=false 用于「源可用但只给了试听片段」这类非故障场景，不扣分
+    // penalize=false 用于确实非故障的场景，不扣分；试听/无授权提示片段按失败扣分
     void startAlternateFallback(const Song &song, qint64 failedPos, const QString &msg,
                                 bool penalize = true);
-    // 平台对 VIP 曲目常只下发 60s 试听：比对播放器真实时长与元数据，
-    // 明显短一截就换源（优先自定义音源），避免听一分钟就被切走
+    // 平台对 VIP 曲目常只下发 60s 试听，甚至返回约 1 分钟的「无授权」提示音：
+    // 比对播放器真实时长与元数据，判定后按失败处理并换下一个源
     void checkTrialClip();
     // 腾讯免费直链兜底（api.vkeys.cn）：平台只给 60s 试听或直接拒绝时，
     // 用 songmid 换 M800/M500/C600 的整首地址（实测 VIP 曲目也能拿到）。

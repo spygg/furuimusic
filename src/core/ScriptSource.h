@@ -125,6 +125,11 @@ private:
     // 「脚本 × 平台」成绩表：key = "<scriptId>|<lxKey>"，值域 -6..+12
     void loadScores();
     void saveScores();
+    // 持久化的失败学习：候选失败计数与「某首歌某候选播不出来」记录
+    void loadFeedback();
+    void saveCandidateFails();
+    void saveBadPlayback();
+    int candidateFailCount(const QString &key) const;
     void persist(const Item &item);
     Item *find(const QString &id);
     void ensureEngine(const QString &id, std::function<void(bool)> cb);
@@ -142,10 +147,10 @@ private:
     QStringList m_order;
     // 成绩表：key "<scriptId>|<lxKey>"（脚本级汇总用 "<scriptId>|*"）
     QHash<QString, int> m_score;
-    // 播放器已经证明「给的直链打不开」的候选：key "<songKey>|<scriptId>|<lxKey>"。
-    // 只对当前这首歌有效，换歌即清空（同一源对另一首歌可能完全正常）。
-    QSet<QString> m_badPlayback;
-    QString m_badPlaybackSong;
+    // 播放器已经证明「给的直链打不开/是试听或提示片段」的候选：
+    // key "<songKey>|<scriptId>|<lxKey>"，value = 最近失败时间戳（ms）。
+    // 持久化保存并带 TTL，下次再听同一首歌直接跳过坏候选，过期后重新给机会。
+    QHash<QString, qint64> m_badPlayback;
     QHash<QString, QPointer<ScriptEngine>> m_engines;
     QHash<QString, QVector<std::function<void(bool)>>> m_waiters;
     QSet<QString> m_starting;
@@ -153,10 +158,11 @@ private:
     // 不再反复拉起引擎（每次初始化都要跑脚本自检，失败源反复重试只会刷错误提示）。
     // value = 上次失败的 epoch ms；成功即移除。用户手动「检查」走 check()，不受冷却限制。
     QHash<QString, qint64> m_engineFailAt;
-    // 「脚本×平台」本会话累计取链/播放失败次数（key 同 m_score）。
-    // ≥2 的候选在换源时直接跳过：用户要求「播放每次尝试切换音源自动跳过失败的音源」。
-    // 成功一次即清零恢复；会话级不持久化，重启后重新给机会。
+    // 「脚本×平台」累计取链/播放失败次数（key 同 m_score，持久化保存）。
+    // ≥2 的候选在换源时跳过；成功一次即清零，失败记录超过 TTL 自动失效，
+    // 避免一次网络抖动让后面的音源永久没机会。
     QHash<QString, int> m_candidateFails;
+    QHash<QString, qint64> m_candidateFailAt;
 };
 
 } // namespace Furui
